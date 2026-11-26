@@ -66,6 +66,61 @@ afterEach(async () => {
   ctx = null
 })
 
+describe('AgentComposer 任务列表胶囊', () => {
+  it('有清单时自动显示，点击展示进度并在清空后隐藏', async () => {
+    const { win, electronApp } = ctx
+    await win.getByTestId('new-conv').click()
+    expect(await win.getByTestId('composer-tasks').count()).toBe(0)
+    const conversationId = await win.evaluate(async () => {
+      const list = await window.api.conversations.list()
+      return list[0].id
+    })
+    await electronApp.evaluate(
+      ({ BrowserWindow }, payload) => {
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL().includes('entries/main-window'))
+          .webContents.send('agent:event', payload)
+      },
+      {
+        type: 'todo',
+        runId: 'run-todo-ui',
+        conversationId,
+        todo: {
+          seq: 2,
+          items: [
+            { id: 1, content: '检查输入框实现', status: 'done' },
+            { id: 2, content: '验证任务弹窗', status: 'pending' }
+          ]
+        }
+      }
+    )
+
+    await expect.poll(() => win.getByTestId('composer-tasks').innerText()).toBe('任务 1/2')
+    await win.getByTestId('composer-tasks').click()
+    expect(await win.getByTestId('composer-tasks-popover').isVisible()).toBe(true)
+    expect(await win.getByTestId('composer-task-item').count()).toBe(2)
+    expect(await win.getByTestId('composer-task-item').first().innerText()).toContain('已完成')
+    expect(await win.getByTestId('composer-task-item').last().innerText()).toContain('待处理')
+    await win.keyboard.press('Escape')
+    expect(await win.getByTestId('composer-tasks-popover').count()).toBe(0)
+
+    await electronApp.evaluate(
+      ({ BrowserWindow }, payload) => {
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL().includes('entries/main-window'))
+          .webContents.send('agent:event', payload)
+      },
+      {
+        type: 'todo',
+        runId: 'run-todo-ui',
+        conversationId,
+        todo: { seq: 2, items: [] }
+      }
+    )
+    expect(await win.getByTestId('composer-tasks').count()).toBe(0)
+  })
+})
+
 describe('AgentComposer 视觉与状态验收', () => {
   it('常规状态 / 任务状态：几何、控件、交互', async () => {
     const { win, mock } = ctx

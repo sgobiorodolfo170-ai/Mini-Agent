@@ -1365,7 +1365,7 @@ async function doAgentRun({
     workingDir: worktreePath || resolveWorkingDir(db, conversationId, settings),
     clipboard: electron.clipboard,
     shell: electron.shell,
-    todo: { seq: 0, items: [] },
+    todo: repos.getRun(db, runId)?.todo || { seq: 0, items: [] },
     memoryPath: path.join(electron.app.getPath('userData'), 'agent-memory.md'),
     browserFactory: (opts) => new electron.BrowserWindow(opts),
     browser: getBrowser() ? getBrowser().forRun(runId) : null,
@@ -1788,6 +1788,16 @@ async function doAgentRun({
       error,
       durationMs: Date.now() - t0
     })
+    if (tool.name === 'update_todo' && !error) {
+      const todo = JSON.parse(JSON.stringify(ctx.todo))
+      repos.setRunTodo(db, runId, todo)
+      broadcast('agent:event', {
+        type: 'todo',
+        runId,
+        conversationId,
+        todo
+      })
+    }
     const after = applyHooks(
       hookRules,
       'tool.after',

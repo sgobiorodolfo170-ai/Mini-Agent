@@ -25,6 +25,7 @@ const props = defineProps({
   modeAction: { type: Object, default: null },
   // { label, icon, active, enabled }
   contextAction: { type: Object, default: null },
+  tasks: { type: Array, default: () => [] },
   // { label, icon, enabled, active }
   addAction: { type: Object, default: null },
   // { label, icon, enabled, active, hint } —— Agent 集群开关
@@ -57,6 +58,9 @@ const modelOpen = ref(false)
 // 模型菜单的当前层：null = 提供商列表；providerId = 该提供商的模型列表
 const modelGroup = ref(null)
 const inputRef = ref(null)
+const tasksOpen = ref(false)
+const tasksAnchorEl = ref(null)
+const completedTasks = computed(() => props.tasks.filter((task) => task.status === 'done').length)
 
 const canSend = computed(
   () => !props.disabled && !props.submitting && !props.streaming && props.value.trim().length > 0
@@ -185,13 +189,25 @@ function closeUsageOnOutside(e) {
 function closeUsageOnEscape(e) {
   if (e.key === 'Escape' && usageOpen.value) usageOpen.value = false
 }
+function closeTasksOnOutside(e) {
+  if (!tasksOpen.value) return
+  if (tasksAnchorEl.value && tasksAnchorEl.value.contains(e.target)) return
+  tasksOpen.value = false
+}
+function closeTasksOnEscape(e) {
+  if (e.key === 'Escape' && tasksOpen.value) tasksOpen.value = false
+}
 onMounted(() => {
   document.addEventListener('pointerdown', closeUsageOnOutside, true)
+  document.addEventListener('pointerdown', closeTasksOnOutside, true)
   window.addEventListener('keydown', closeUsageOnEscape)
+  window.addEventListener('keydown', closeTasksOnEscape)
 })
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', closeUsageOnOutside, true)
+  document.removeEventListener('pointerdown', closeTasksOnOutside, true)
   window.removeEventListener('keydown', closeUsageOnEscape)
+  window.removeEventListener('keydown', closeTasksOnEscape)
 })
 
 function submit() {
@@ -329,6 +345,57 @@ defineExpose({
               <span class="ac-select__label">{{ contextAction.label }}</span>
             </button>
             <slot name="context-panel" />
+          </div>
+
+          <div v-if="tasks.length" ref="tasksAnchorEl" class="ac-anchor">
+            <button
+              class="ac-select ac-select--collapsible ac-tasks"
+              type="button"
+              data-testid="composer-tasks"
+              :disabled="disabled"
+              :aria-expanded="tasksOpen ? 'true' : 'false'"
+              aria-haspopup="dialog"
+              :aria-label="`任务列表，已完成 ${completedTasks} 项，共 ${tasks.length} 项`"
+              title="查看任务列表"
+              @click="tasksOpen = !tasksOpen"
+            >
+              <UiIcon name="listCheck" :size="15" />
+              <span class="ac-select__label">任务 {{ completedTasks }}/{{ tasks.length }}</span>
+            </button>
+            <div
+              v-if="tasksOpen"
+              class="ac-tasks-pop"
+              role="dialog"
+              aria-label="任务列表"
+              data-testid="composer-tasks-popover"
+            >
+              <div class="ac-tasks-pop__head">
+                <span class="ac-tasks-pop__title">任务列表</span>
+                <span class="ac-tasks-pop__count">{{ completedTasks }}/{{ tasks.length }}</span>
+              </div>
+              <div class="ac-tasks-pop__bar" aria-hidden="true">
+                <span :style="{ width: `${(completedTasks / tasks.length) * 100}%` }" />
+              </div>
+              <ul class="ac-tasks-pop__list">
+                <li
+                  v-for="task in tasks"
+                  :key="task.id"
+                  class="ac-tasks-pop__item"
+                  :class="task.status === 'done' ? 'ac-tasks-pop__item--done' : ''"
+                  data-testid="composer-task-item"
+                >
+                  <UiIcon
+                    :name="task.status === 'done' ? 'checkCircle' : 'clock'"
+                    :size="16"
+                    class="ac-tasks-pop__icon"
+                  />
+                  <span class="ac-tasks-pop__content">{{ task.content }}</span>
+                  <span class="ac-tasks-pop__status">
+                    {{ task.status === 'done' ? '已完成' : '待处理' }}
+                  </span>
+                </li>
+              </ul>
+            </div>
           </div>
 
           <!-- Agent 集群：开启后允许一次派发多个并行子 Agent -->

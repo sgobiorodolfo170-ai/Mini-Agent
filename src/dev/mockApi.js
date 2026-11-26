@@ -964,10 +964,26 @@ function install() {
           ended_at: null,
           control_mode: null,
           acceptance_status: 'not_required',
-          acceptance_result: null
+          acceptance_result: null,
+          todo: { seq: 0, items: [] }
         }
         runs.unshift(run)
         calls.set(runId, [])
+        setTimeout(() => {
+          run.todo = {
+            seq: 3,
+            items: [
+              { id: 1, content: '读取项目说明', status: 'done' },
+              { id: 2, content: '检查当前实现', status: 'done' },
+              { id: 3, content: '汇总结果并回复', status: 'pending' }
+            ]
+          }
+          emit('agent:event', { type: 'todo', runId, conversationId, todo: clone(run.todo) })
+        }, 250)
+        setTimeout(() => {
+          run.todo.items[2].status = 'done'
+          emit('agent:event', { type: 'todo', runId, conversationId, todo: clone(run.todo) })
+        }, 1400)
         touchConv(conversationId)
         emit('agent:event', {
           type: 'started',
@@ -1116,6 +1132,10 @@ function install() {
         return clone(run)
       },
       runs: () => clone(runs),
+      todo: (conversationId) =>
+        clone(
+          runs.find((run) => run.conversation_id === conversationId)?.todo || { seq: 0, items: [] }
+        ),
       calls: (runId) => clone(calls.get(runId) || []),
       graph: () => null,
       mutateGraph: () => null

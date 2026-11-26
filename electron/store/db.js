@@ -2,7 +2,7 @@ const fs = require('fs')
 const path = require('path')
 
 const { RUN_SCHEMA, recoverRuns } = require('./run-storage')
-const SCHEMA_VERSION = 19
+const SCHEMA_VERSION = 20
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -535,6 +535,15 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
           db.exec(`INSERT INTO sync_changes(change_id,device_id,entity,entity_id,op,payload,base_version,new_version,created_at)
             SELECT lower(hex(randomblob(16))),${device},'${table}',${idColumn},'insert',${baselinePayload},NULL,${versionColumn || 'NULL'},unixepoch()*1000
             FROM ${table}`)
+        }
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+    if (current < 20) {
+      const { transaction } = require('../main/remote/protocol')
+      transaction(db, () => {
+        if (!columnExists(db, 'agent_runs', 'todo_json')) {
+          db.exec('ALTER TABLE agent_runs ADD COLUMN todo_json TEXT')
         }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })

@@ -8,6 +8,7 @@ function stubApi() {
   const api = {
     agent: {
       runs: vi.fn(async () => [{ id: 'r1', status: 'done' }]),
+      todo: vi.fn(async () => ({ seq: 1, items: [{ id: 1, content: '检查', status: 'pending' }] })),
       calls: vi.fn(async () => [{ id: 'call1', name: 'write_file' }]),
       stop: vi.fn(async () => ({})),
       respond: vi.fn(async () => ({})),
@@ -46,6 +47,41 @@ describe('agent store', () => {
     expect(s.activeRunId).toBe('r1')
     expect(s.activeRun).toEqual({ id: 'r1', status: 'done' })
     expect(s.calls).toEqual([{ id: 'call1', name: 'write_file' }])
+  })
+
+  it('loadTodo 按会话加载清单，todo 事件实时更新当前会话', async () => {
+    const s = useAgentStore()
+    await s.loadTodo('c1')
+    expect(window.api.agent.todo).toHaveBeenCalledWith('c1')
+    expect(s.todos.c1.items[0].content).toBe('检查')
+
+    s.handleEvent({
+      type: 'todo',
+      runId: 'r1',
+      conversationId: 'c1',
+      todo: { seq: 1, items: [{ id: 1, content: '检查', status: 'done' }] }
+    })
+    expect(s.todos.c1.items[0].status).toBe('done')
+  })
+
+  it('迟到的 loadTodo 响应不会覆盖更新的实时清单', async () => {
+    let resolveLoad
+    window.api.agent.todo.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve
+        })
+    )
+    const s = useAgentStore()
+    const loading = s.loadTodo('c1')
+    s.handleEvent({
+      type: 'todo',
+      conversationId: 'c1',
+      todo: { seq: 1, items: [{ id: 1, content: '实时任务', status: 'pending' }] }
+    })
+    resolveLoad({ seq: 0, items: [] })
+    await loading
+    expect(s.todos.c1.items[0].content).toBe('实时任务')
   })
 
   it('stopRun 委托到 agent.stop', async () => {

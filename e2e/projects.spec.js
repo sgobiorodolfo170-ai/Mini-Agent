@@ -147,6 +147,26 @@ describe('项目工作目录', () => {
         )
         .toEqual({ stats: { docs: 2, chunks: 2 }, statuses: ['ready', 'ready'] })
 
+      await win.locator('[data-testid="project-item"] [data-testid="project-new-conv"]').click()
+      await expect.poll(() => win.getByTestId('kb-chip').innerText()).toBe('知识库(1)')
+      await win.getByTestId('kb-chip').click()
+      const workspaceKb = win
+        .getByRole('group', { name: '选择知识库' })
+        .getByText('已索引项目 · 工作区索引')
+      expect(await workspaceKb.isVisible()).toBe(true)
+      expect(await workspaceKb.locator('xpath=ancestor::label').locator('input').isChecked()).toBe(
+        true
+      )
+      await win.getByTestId('kb-chip').click()
+
+      await win.getByTestId('new-conv').click()
+      await expect.poll(() => win.getByTestId('kb-chip').innerText()).toBe('知识库')
+      await win.getByTestId('kb-chip').click()
+      expect(
+        await win.getByRole('group', { name: '选择知识库' }).locator('input:checked').count()
+      ).toBe(0)
+      await win.getByTestId('kb-chip').click()
+
       const run = await win.evaluate(async () => {
         const projects = await window.api.projects.list()
         const project = projects.find((item) => item.name === '已索引项目')

@@ -823,14 +823,30 @@ const RUN_COLUMNS = `id, conversation_id AS conversationId, goal, status,
   claimed_at AS claimedAt, finished_reason AS finishedReason, user_message_id AS userMessageId,
   assistant_message_id AS assistantMessageId, transfer_to_run_id AS transferToRunId,
   run_spec_json AS runSpecJson, graph_id AS graphId, node_key AS nodeKey,
-  workspace_json AS workspaceJson, resume_count AS resumeCount, retry_of_run_id AS retryOfRunId`
+  workspace_json AS workspaceJson, resume_count AS resumeCount, retry_of_run_id AS retryOfRunId,
+  todo_json AS todoJson`
 
 function isRunTerminal(status) {
   return RUN_TERMINAL.includes(status)
 }
 
 function getRun(db, id) {
-  return db.prepare(`SELECT ${RUN_COLUMNS} FROM agent_runs WHERE id = ?`).get(id)
+  const run = db.prepare(`SELECT ${RUN_COLUMNS} FROM agent_runs WHERE id = ?`).get(id)
+  if (!run) return null
+  return { ...run, todo: parseTodo(run.todoJson) }
+}
+
+function parseTodo(value) {
+  try {
+    const todo = value ? JSON.parse(value) : null
+    return todo && Array.isArray(todo.items) ? todo : { seq: 0, items: [] }
+  } catch {
+    return { seq: 0, items: [] }
+  }
+}
+
+function setRunTodo(db, id, todo) {
+  db.prepare('UPDATE agent_runs SET todo_json=? WHERE id=?').run(JSON.stringify(todo), id)
 }
 
 // 创建 Run。根 Run：parentRunId/controlMode 为空。子 Run：必须成对给出。
@@ -1099,6 +1115,17 @@ function listRuns(db, limit = 50) {
        ORDER BY r.started_at DESC LIMIT ?`
     )
     .all(limit)
+    .map((run) => ({ ...run, todo: parseTodo(run.todo_json) }))
+}
+
+function getConversationTodo(db, conversationId) {
+  if (!conversationId) return { seq: 0, items: [] }
+  const run = db
+    .prepare(
+      'SELECT todo_json FROM agent_runs WHERE conversation_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1'
+    )
+    .get(conversationId)
+  return parseTodo(run?.todo_json)
 }
 
 function getRunCalls(db, runId) {
@@ -1175,6 +1202,8 @@ module.exports = {
   finalizeRunStatus,
   resumeParentAfterChild,
   getRun,
+  parseTodo,
+  setRunTodo,
   listActiveChildRuns,
   listChildRuns,
   isRunTerminal,
@@ -1186,5 +1215,6 @@ module.exports = {
   getToolCallByCallId,
   hasUnfinishedToolCalls,
   listRuns,
+  getConversationTodo,
   getRunCalls
 }

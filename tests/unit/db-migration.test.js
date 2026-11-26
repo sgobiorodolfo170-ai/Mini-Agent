@@ -102,6 +102,7 @@ describe('旧库迁移', () => {
     expect(run.node_key).toBeNull()
     expect(run.workspace_json).toBeNull()
     expect(run.resume_count).toBe(0)
+    expect(run.todo_json).toBeNull()
     const kb = db.prepare('SELECT * FROM kbs LIMIT 1').get()
     expect(kb).toBeUndefined()
     expect(

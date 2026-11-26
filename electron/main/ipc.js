@@ -557,6 +557,7 @@ function registerIpc(ctx) {
   h('agent:respond', (o) => agent.respondConfirm(o))
   h('agent:acceptance:decide', (o) => agent.decideAcceptance(o))
   h('agent:runs', () => repos.listRuns(dbm.get(), 50))
+  h('agent:todo', (conversationId) => repos.getConversationTodo(dbm.get(), conversationId))
   h('agent:queue', () => agent.getQueueSnapshot())
   h('agent:calls', (runId) => repos.getRunCalls(dbm.get(), runId))
   h('agent:graph', (runId) => agent.getGraphForParent(runId))

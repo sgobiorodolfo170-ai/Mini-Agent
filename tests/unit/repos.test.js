@@ -11,7 +11,7 @@ describe('schema + settings', () => {
   it('migrates to the current schema and roundtrips settings', () => {
     const row = dbm.get().prepare('PRAGMA user_version').get()
     expect(row.user_version).toBe(dbm.SCHEMA_VERSION)
-    expect(dbm.SCHEMA_VERSION).toBe(19)
+    expect(dbm.SCHEMA_VERSION).toBe(20)
     repos.setSetting(dbm.get(), 'theme', 'dark')
     repos.setSetting(dbm.get(), 'agentAuthorizedDirs', ['C:\\a', 'C:\\b'])
     expect(repos.getSetting(dbm.get(), 'theme')).toBe('dark')
@@ -42,6 +42,32 @@ describe('conversations permission（会话级权限记忆）', () => {
     // 列表查询携带 permission 字段
     const list = repos.listConversations(db)
     expect(list.find((c) => c.id === cid).permission).toBe('readonly')
+  })
+})
+
+describe('会话任务列表', () => {
+  it('按运行持久化清单并恢复最近一次任务列表', () => {
+    const db = dbm.get()
+    const cid = repos.createConversation(db, { title: '清单会话' }).id
+    const first = repos.createRun(db, { conversationId: cid, goal: '第一轮' })
+    repos.setRunTodo(db, first, {
+      seq: 1,
+      items: [{ id: 1, content: '旧任务', status: 'done' }]
+    })
+    const latest = repos.createRun(db, { conversationId: cid, goal: '第二轮' })
+    const todo = {
+      seq: 2,
+      items: [
+        { id: 1, content: '检查代码', status: 'done' },
+        { id: 2, content: '运行测试', status: 'pending' }
+      ]
+    }
+    repos.setRunTodo(db, latest, todo)
+
+    expect(repos.getRun(db, latest).todo).toEqual(todo)
+    expect(repos.listRuns(db).find((run) => run.id === latest).todo).toEqual(todo)
+    expect(repos.getConversationTodo(db, cid)).toEqual(todo)
+    expect(repos.getConversationTodo(db, null)).toEqual({ seq: 0, items: [] })
   })
 })
 

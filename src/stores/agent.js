@@ -9,6 +9,8 @@ export const useAgentStore = defineStore('agent', {
     confirms: [],
     graph: null,
     plans: [],
+    todos: {},
+    todoRevisions: {},
     queue: null,
     recovery: null
   }),
@@ -42,6 +44,16 @@ export const useAgentStore = defineStore('agent', {
     async loadPlans(id) {
       this.plans = window.api.agent.plans ? await window.api.agent.plans(id) : []
       return this.plans
+    },
+    async loadTodo(conversationId) {
+      const revision = this.todoRevisions[conversationId] || 0
+      const todo = window.api.agent.todo
+        ? await window.api.agent.todo(conversationId)
+        : { seq: 0, items: [] }
+      if ((this.todoRevisions[conversationId] || 0) === revision) {
+        this.todos[conversationId] = todo
+      }
+      return todo
     },
     async confirmPlan(planId, etag) {
       const plan = await window.api.agent.confirmPlan({ planId, etag })
@@ -118,6 +130,14 @@ export const useAgentStore = defineStore('agent', {
       })
     },
     handleEvent(ev) {
+      if (ev.type === 'todo') {
+        const run = ev.runId && this.runs.find((item) => item.id === ev.runId)
+        if (run) run.todo = ev.todo || { seq: 0, items: [] }
+        if (ev.conversationId) {
+          this.todoRevisions[ev.conversationId] = (this.todoRevisions[ev.conversationId] || 0) + 1
+          this.todos[ev.conversationId] = ev.todo || { seq: 0, items: [] }
+        }
+      }
       if (
         ['queued', 'started', 'state', 'done', 'acceptance', 'workspace', 'plan'].includes(ev.type)
       )

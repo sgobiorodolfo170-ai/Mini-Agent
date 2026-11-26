@@ -70,6 +70,37 @@ const visibleBrowserPanelWidth = computed(() =>
 )
 
 const conv = computed(() => chat.activeConv)
+const activeProject = computed(() =>
+  conv.value && conv.value.projectId ? projects.byId(conv.value.projectId) : null
+)
+const workspaceIndexKbId = computed(() => activeProject.value?.workspaceIndexKbId || null)
+const autoSelectedKb = ref({ conversationId: null, kbId: null })
+function selectDefaultWorkspaceKb() {
+  chat.selectedKbIds = workspaceIndexKbId.value ? [workspaceIndexKbId.value] : []
+  autoSelectedKb.value = { conversationId: chat.activeId, kbId: workspaceIndexKbId.value }
+}
+watch(
+  () => [chat.activeId, conv.value?.projectId],
+  () => {
+    showKbPopover.value = false
+    selectDefaultWorkspaceKb()
+    if (chat.activeId) void agent.loadTodo(chat.activeId)
+  },
+  { immediate: true }
+)
+watch(
+  () => workspaceIndexKbId.value,
+  (kbId, previousKbId) => {
+    if (kbId === previousKbId) return
+    const auto = autoSelectedKb.value
+    const followsDefault =
+      auto.conversationId === chat.activeId &&
+      (auto.kbId === previousKbId || (!auto.kbId && !chat.selectedKbIds.length))
+    if (!followsDefault) return
+    chat.selectedKbIds = kbId ? [kbId] : chat.selectedKbIds.filter((id) => id !== previousKbId)
+    autoSelectedKb.value = { conversationId: chat.activeId, kbId }
+  }
+)
 const streamingMsg = computed(() =>
   chat.messages.find((m) => ['streaming', 'pending'].includes(m.status))
 )
@@ -511,6 +542,7 @@ function projectMenuItems(p) {
 }
 
 function toggleKb(id) {
+  autoSelectedKb.value = { conversationId: chat.activeId, kbId: null }
   const i = chat.selectedKbIds.indexOf(id)
   if (i >= 0) chat.selectedKbIds.splice(i, 1)
   else chat.selectedKbIds.push(id)
@@ -600,6 +632,10 @@ const contextAction = computed(() => ({
   active: showKbPopover.value,
   enabled: true
 }))
+const composerTasks = computed(() => {
+  const todo = agent.todos[chat.activeId]
+  return todo && Array.isArray(todo.items) ? todo.items : []
+})
 
 // Agent 集群：仅在任务模式下有意义。开启后 agent.run 允许一次派发多个并行子 Agent
 const clusterAction = computed(() => ({
@@ -1398,6 +1434,7 @@ function startBrowserResize(e) {
               :status-items="composerStatusItems"
               :mode-action="modeAction"
               :context-action="contextAction"
+              :tasks="composerTasks"
               :add-action="addAction"
               :cluster-action="clusterAction"
               :context-usage="contextUsage"

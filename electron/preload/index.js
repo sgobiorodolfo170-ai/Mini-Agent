@@ -93,6 +93,7 @@ function buildMain() {
       respond: (o) => inv('agent:respond', o),
       acceptanceDecide: (o) => inv('agent:acceptance:decide', o),
       runs: () => inv('agent:runs'),
+      todo: (conversationId) => inv('agent:todo', conversationId),
       queue: () => inv('agent:queue'),
       calls: (runId) => inv('agent:calls', runId),
       graph: (runId) => inv('agent:graph', runId),
