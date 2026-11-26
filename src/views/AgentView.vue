@@ -423,7 +423,7 @@ async function copyResult(c) {
               拒绝
             </button>
             <span class="text-xs text-ink-muted"
-              >子任务继承当前任务权限；命令与破坏性操作仍逐次审批。</span
+              >子任务继承当前任务权限；审批策略与当前权限一致。</span
             >
           </div>
         </div>

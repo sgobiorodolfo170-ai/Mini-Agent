@@ -8,7 +8,8 @@ import {
   defaultSubMandate,
   intersectMandate,
   normalizeMandate,
-  pathAllowed
+  pathAllowed,
+  requiresToolConfirmation
 } from '../../electron/main/agent/mandate'
 
 const baseMandate = (over = {}) => ({
@@ -48,12 +49,12 @@ describe('mandate 规范化（§4.2）', () => {
     expect(r.reason).toBe('tool_not_allowed')
   })
 
-  it('未知 permissionMode 收敛到 autonomous，不放大权限', () => {
-    expect(normalizeMandate({ permissionMode: 'godmode' }).permissionMode).toBe('autonomous')
+  it('未知 permissionMode 收敛到 confirm，不放大权限', () => {
+    expect(normalizeMandate({ permissionMode: 'godmode' }).permissionMode).toBe('confirm')
   })
 
-  it('readonly 权限模式归一化时保留', () => {
-    expect(normalizeMandate({ permissionMode: 'readonly' }).permissionMode).toBe('readonly')
+  it('旧 readonly 权限模式迁移为 confirm', () => {
+    expect(normalizeMandate({ permissionMode: 'readonly' }).permissionMode).toBe('confirm')
   })
 })
 
@@ -78,25 +79,25 @@ describe('父子权限求交（§4.1）', () => {
   it('权限模式取更严格的一方', () => {
     const merged = intersectMandate(
       baseMandate({ permissionMode: 'full' }),
-      baseMandate({ permissionMode: 'default' })
+      baseMandate({ permissionMode: 'plan' })
     )
-    expect(merged.permissionMode).toBe('default')
+    expect(merged.permissionMode).toBe('plan')
   })
 
-  it('readonly 父 ∩ full 子 = readonly：子任务无法借求交提权获得写能力', () => {
+  it('confirm 父 ∩ full 子 = confirm：子任务无法借求交减少确认', () => {
     const merged = intersectMandate(
-      baseMandate({ permissionMode: 'readonly' }),
+      baseMandate({ permissionMode: 'confirm' }),
       baseMandate({ permissionMode: 'full' })
     )
-    expect(merged.permissionMode).toBe('readonly')
+    expect(merged.permissionMode).toBe('confirm')
   })
 
-  it('full 父 ∩ readonly 子 = readonly：子主动收敛到只读', () => {
+  it('full 父 ∩ confirm 子 = confirm：子主动收敛到逐次确认', () => {
     const merged = intersectMandate(
       baseMandate({ permissionMode: 'full' }),
-      baseMandate({ permissionMode: 'readonly' })
+      baseMandate({ permissionMode: 'confirm' })
     )
-    expect(merged.permissionMode).toBe('readonly')
+    expect(merged.permissionMode).toBe('confirm')
   })
 
   it('目录：子必须是父的子集', () => {
@@ -156,25 +157,77 @@ describe('工具授权校验（§4.4）', () => {
     expect(r.allowed).toBe(true)
   })
 
-  it('readonly 模式下写类工具被拒绝，只读工具放行', () => {
-    const m = baseMandate({ permissionMode: 'readonly' })
-    // write_file 在 tools.js 中标注为 side_effect 风险
-    const deny = authorizeToolCall({
-      toolName: 'write_file',
-      args: { path: 'C:\\proj\\a.txt', content: 'x' },
-      mandate: m,
-      riskLevel: 'side_effect'
-    })
-    expect(deny.allowed).toBe(false)
-    expect(deny.reason).toBe('risk_exceeds_mode')
+  it('计划与确认模式在授权层放行，由执行层逐次请求确认', () => {
+    for (const permissionMode of ['plan', 'confirm']) {
+      const m = baseMandate({ permissionMode })
+      const result = authorizeToolCall({
+        toolName: 'write_file',
+        args: { path: 'C:\\proj\\a.txt', content: 'x' },
+        mandate: m
+      })
+      expect(result.allowed).toBe(true)
+    }
+  })
+})
 
-    const allow = authorizeToolCall({
-      toolName: 'read_file',
-      args: { path: 'C:\\proj\\a.txt' },
-      mandate: m,
-      riskLevel: 'readonly'
-    })
-    expect(allow.allowed).toBe(true)
+describe('四级权限确认策略', () => {
+  it('计划与变更前确认模式拦截所有副作用操作', () => {
+    for (const permission of ['plan', 'confirm']) {
+      expect(
+        requiresToolConfirmation({ permission, toolName: 'write_file', riskLevel: 'side_effect' })
+      ).toBe(true)
+      expect(
+        requiresToolConfirmation({ permission, toolName: 'read_file', riskLevel: 'readonly' })
+      ).toBe(false)
+    }
+  })
+
+  it('自主模式直接执行常规写入，但确认命令与破坏性操作', () => {
+    expect(
+      requiresToolConfirmation({
+        permission: 'autonomous',
+        toolName: 'write_file',
+        riskLevel: 'side_effect'
+      })
+    ).toBe(false)
+    expect(
+      requiresToolConfirmation({
+        permission: 'autonomous',
+        toolName: 'run_command',
+        riskLevel: 'side_effect'
+      })
+    ).toBe(true)
+    expect(
+      requiresToolConfirmation({
+        permission: 'autonomous',
+        toolName: 'write_file',
+        riskLevel: 'destructive'
+      })
+    ).toBe(true)
+  })
+
+  it('完全访问仅确认破坏性操作与集群计划', () => {
+    expect(
+      requiresToolConfirmation({
+        permission: 'full',
+        toolName: 'run_command',
+        riskLevel: 'side_effect'
+      })
+    ).toBe(false)
+    expect(
+      requiresToolConfirmation({
+        permission: 'full',
+        toolName: 'run_command',
+        riskLevel: 'destructive'
+      })
+    ).toBe(true)
+    expect(
+      requiresToolConfirmation({
+        permission: 'full',
+        toolName: 'run_plan_confirm',
+        riskLevel: 'side_effect'
+      })
+    ).toBe(true)
   })
 })
 

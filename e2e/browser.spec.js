@@ -221,7 +221,7 @@ async function sendBrowserGoal(win) {
   await win.getByTestId('nav-chat').click()
   await win.getByTestId('new-conv').click()
   await win.getByTestId('agent-toggle').click()
-  await win.getByRole('menuitemradio', { name: /完整权限/ }).click()
+  await win.getByRole('menuitemradio', { name: /完全访问/ }).click()
   await win.getByTestId('chat-input').fill('打开内置浏览器测试页，输入 MiniAgent 并提交')
   await win.keyboard.press('Enter')
 }

@@ -82,7 +82,7 @@ onMounted(async () => {
   window.api.on('app:notice', (n) => ui.toast(n.message, n.level || 'info'))
   window.api.on('app:route', (r) => ui.goChat(r.conversationId))
   window.api.on('chat:attachment', (a) => {
-    ui.pendingAttachment = a.dataUrl
+    ui.pendingAttachment = a && a.dataUrl ? a : null
     ui.view = 'chat'
   })
   window.api.on('data:changed', async () => {

@@ -166,8 +166,8 @@ describe('AgentComposer 视觉与状态验收', () => {
     expect(parseFloat(cardStyle.radius)).toBeGreaterThanOrEqual(20)
     expect(parseFloat(cardStyle.radius)).toBeLessThanOrEqual(24)
     expect(cardStyle.border).toBe('1px')
-    expect(aPlaceholder).toBe('输入“/”使用技能')
-    expect(aMode).toContain('默认权限')
+    expect(aPlaceholder).toBe('提出后续修改要求')
+    expect(aMode).toContain('自主模式')
     // 无真实后台任务时状态栏整体不渲染，不留空白占位
     expect(aStatusCount).toBe(0)
 
@@ -245,16 +245,17 @@ describe('AgentComposer 视觉与状态验收', () => {
     await win.getByRole('menuitemradio', { name: /自主模式/ }).waitFor({ state: 'detached' })
     expect(await win.getByTestId('chat-input').inputValue()).toBe('你好')
 
-    // 三级权限：默认 / 自主 / 完整
+    // 四级权限：计划 / 变更前确认 / 自主 / 完全访问
     await win.getByTestId('agent-toggle').click()
     const permItems = await win.getByRole('menuitemradio').allInnerTexts()
     console.log('permission options', JSON.stringify(permItems))
-    expect(permItems.join(' ')).toContain('默认权限')
+    expect(permItems.join(' ')).toContain('计划模式')
+    expect(permItems.join(' ')).toContain('变更前确认')
     expect(permItems.join(' ')).toContain('自主模式')
-    expect(permItems.join(' ')).toContain('完整权限')
+    expect(permItems.join(' ')).toContain('完全访问')
 
-    // 默认权限下集群不可用
-    expect(await win.getByTestId('composer-cluster').isDisabled()).toBe(true)
+    // 默认自主模式下集群可用
+    expect(await win.getByTestId('composer-cluster').isDisabled()).toBe(false)
     await win.keyboard.press('Escape')
 
     // 上下文状态环：有真实历史字符数时出现
@@ -317,13 +318,13 @@ describe('AgentComposer 视觉与状态验收', () => {
     await clusterBtn.click()
     expect(await clusterBtn.getAttribute('aria-pressed')).toBe('false')
 
-    // 完整权限可选中，且回到默认权限时集群自动关闭
+    // 完全访问可选中，且回到计划模式时集群自动关闭
     await win.getByTestId('agent-toggle').click()
-    await win.getByRole('menuitemradio', { name: /完整权限/ }).click()
+    await win.getByRole('menuitemradio', { name: /完全访问/ }).click()
     await win.getByTestId('composer-cluster').click()
     expect(await win.getByTestId('composer-cluster').getAttribute('aria-pressed')).toBe('true')
     await win.getByTestId('agent-toggle').click()
-    await win.getByRole('menuitemradio', { name: /默认权限/ }).click()
+    await win.getByRole('menuitemradio', { name: /计划模式/ }).click()
     expect(await win.getByTestId('composer-cluster').isDisabled()).toBe(true)
     expect(await win.getByTestId('composer-cluster').getAttribute('aria-pressed')).toBe('false')
     // 回到任务态准备运行

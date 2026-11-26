@@ -230,7 +230,7 @@ it.skipIf(!hasGit)(
 )
 
 it.skipIf(!hasGit)(
-  'requires confirmation for commands in full mode and blocks merge when verification fails',
+  'requires confirmation for commands in autonomous mode and blocks merge when verification fails',
   async () => {
     repos.updateProject(db, projectId, { workspaceVerifyCommand: 'exit 1' })
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, opts) => {
@@ -248,7 +248,7 @@ it.skipIf(!hasGit)(
     const run = await agent.startAgentRun({
       conversationId,
       goal: '写入未通过验收的改动',
-      permission: 'full'
+      permission: 'autonomous'
     })
     await expect
       .poll(() => db.prepare("SELECT 1 FROM agent_approvals WHERE status='pending'").get(), {
@@ -313,15 +313,6 @@ it.skipIf(!hasGit)(
       goal: '写 a.txt',
       permission: 'full'
     })
-    await expect
-      .poll(() => db.prepare("SELECT 1 FROM agent_approvals WHERE status='pending'").get(), {
-        timeout: 15000
-      })
-      .toBeTruthy()
-    const approval = db
-      .prepare("SELECT approval_id FROM agent_approvals WHERE status='pending'")
-      .get()
-    expect(agent.respondConfirm({ requestId: approval.approval_id, allow: true })).toBe(true)
     await expect.poll(() => agent.getRunStatus(run.runId).status, { timeout: 20000 }).toBe('done')
 
     const workspace = JSON.parse(agent.getRunStatus(run.runId).workspaceJson)

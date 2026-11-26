@@ -1395,7 +1395,7 @@ const respondedApprovals = new Set<string>()
 
 const draft = ref('')
 const goal = ref('')
-const permission = ref<'autonomous' | 'readonly'>('readonly')
+const permission = ref<'autonomous' | 'confirm'>('confirm')
 const cluster = ref(false)
 const messagesEl = ref<HTMLElement | null>(null)
 
@@ -1405,9 +1405,9 @@ async function scrollMessages(): Promise<void> {
   if (el) el.scrollTop = el.scrollHeight
 }
 
-function setPermission(value: 'autonomous' | 'readonly'): void {
+function setPermission(value: 'autonomous' | 'confirm'): void {
   permission.value = value
-  if (value === 'readonly') cluster.value = false
+  if (value === 'confirm') cluster.value = false
 }
 
 async function sendChat(): Promise<void> {
@@ -1482,7 +1482,7 @@ async function startRun(): Promise<void> {
     pushToast('warn', '当前设备角色为只读，无法启动任务')
     return
   }
-  if (permission.value === 'readonly') cluster.value = false
+  if (permission.value === 'confirm') cluster.value = false
   if (permission.value === 'autonomous') {
     const ok = await confirmAction({
       title: '以自主权限启动任务',
@@ -1971,10 +1971,10 @@ onBeforeUnmount(() => {
               <div class="seg" role="group" aria-label="权限">
                 <button
                   type="button"
-                  :class="{ active: permission === 'readonly' }"
-                  @click="setPermission('readonly')"
+                  :class="{ active: permission === 'confirm' }"
+                  @click="setPermission('confirm')"
                 >
-                  只读
+                  变更前确认
                 </button>
                 <button
                   type="button"
@@ -1988,7 +1988,7 @@ onBeforeUnmount(() => {
                 <input
                   v-model="cluster"
                   type="checkbox"
-                  :disabled="permission === 'readonly' || !capability.operator"
+                  :disabled="permission === 'confirm' || !capability.operator"
                   data-testid="remote-cluster-toggle"
                 />
                 <span>Agent 集群</span>
@@ -2005,8 +2005,8 @@ onBeforeUnmount(() => {
             <p class="muted small">
               {{
                 permission === 'autonomous'
-                  ? 'autonomous：Agent 可在授权目录内自主调用工具，含写操作，会二次确认。'
-                  : 'readonly：Agent 只能读取与分析，不写入、不执行副作用。'
+                  ? '自主模式：常规操作直接执行，有风险时询问。'
+                  : '变更前确认：每次修改文件前都会询问。'
               }}
               {{ cluster ? ' 集群已开启：模型先提交计划，确认后才执行子任务。' : '' }}
             </p>

@@ -105,14 +105,14 @@ describe('RemoteCommandRouter', () => {
     ).resolves.toMatchObject({ status: 'accepted', plan: { status: 'rejected' } })
   })
 
-  it('operator 不能以 readonly 权限开启远程集群', async () => {
+  it('operator 不能以 confirm 权限开启远程集群', async () => {
     await expect(
       router.execute(
         { deviceId: device.device_id, role: 'operator' },
-        cmd('agent.run.start', { goal: 'test', permission: 'readonly', cluster: true }),
+        cmd('agent.run.start', { goal: 'test', permission: 'confirm', cluster: true }),
         'tls'
       )
-    ).rejects.toThrow(/只读模式不可开启集群/)
+    ).rejects.toThrow(/变更前确认模式不可开启集群/)
   })
 
   it('明文模式拒绝 Agent 启动', async () => {

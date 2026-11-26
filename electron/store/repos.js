@@ -3,8 +3,10 @@ const crypto = require('crypto')
 const uid = () => crypto.randomUUID()
 const now = () => Date.now()
 
-// 权限分级四级（会话记忆用）：非法值一律收敛到 default，不放大
-const PERMISSION_MODES = ['default', 'readonly', 'autonomous', 'full']
+const PERMISSION_MODES = ['plan', 'confirm', 'autonomous', 'full']
+const LEGACY_PERMISSION_MODES = { default: 'plan', readonly: 'confirm', autonomous: 'confirm' }
+const normalizePermission = (value) =>
+  PERMISSION_MODES.includes(value) ? value : LEGACY_PERMISSION_MODES[value] || 'autonomous'
 
 // ---------- settings ----------
 function getSetting(db, key) {
@@ -336,7 +338,7 @@ function createConversation(db, opts = {}) {
     opts.systemPrompt || null,
     opts.contextPolicy ? JSON.stringify(opts.contextPolicy) : '{}',
     opts.projectId || null,
-    PERMISSION_MODES.includes(opts.permission) ? opts.permission : 'default',
+    normalizePermission(opts.permission),
     // 人工创建的会话 origin=user；Agent 通过 session_create 创建时传 origin=agent
     opts.origin === 'agent' ? 'agent' : 'user',
     opts.parentId || null,
@@ -1136,6 +1138,7 @@ module.exports = {
   uid,
   now,
   PERMISSION_MODES,
+  normalizePermission,
   getSetting,
   setSetting,
   getAllSettings,

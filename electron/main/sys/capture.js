@@ -28,7 +28,7 @@ async function captureRegion(rect) {
   const w = Math.max(1, Math.min(Math.round(rect.width * dpr), size.width - x))
   const h = Math.max(1, Math.min(Math.round(rect.height * dpr), size.height - y))
   const cropped = img.crop({ x, y, width: w, height: h })
-  return cropped.toDataURL()
+  return { dataUrl: cropped.toDataURL(), png: cropped.toPNG() }
 }
 
 module.exports = { captureRegion }

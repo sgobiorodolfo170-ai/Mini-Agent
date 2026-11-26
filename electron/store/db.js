@@ -2,7 +2,7 @@ const fs = require('fs')
 const path = require('path')
 
 const { RUN_SCHEMA, recoverRuns } = require('./run-storage')
-const SCHEMA_VERSION = 20
+const SCHEMA_VERSION = 21
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   system_prompt TEXT,
   context_policy TEXT NOT NULL DEFAULT '{}',
   project_id TEXT,
-  permission TEXT NOT NULL DEFAULT 'default',
+  permission TEXT NOT NULL DEFAULT 'autonomous',
   origin TEXT NOT NULL DEFAULT 'user',
   parent_id TEXT,
   created_by_run TEXT,
@@ -239,7 +239,7 @@ function migrate(db) {
     }
     // v6 → v7:权限分级四级。会话记忆上次权限级别，切回会话时恢复。
     if (!columnExists(db, 'conversations', 'permission')) {
-      db.exec("ALTER TABLE conversations ADD COLUMN permission TEXT NOT NULL DEFAULT 'default'")
+      db.exec("ALTER TABLE conversations ADD COLUMN permission TEXT NOT NULL DEFAULT 'autonomous'")
     }
     // v7 → v8：局域网远程控制、持久审批与事件恢复。先完成旧列迁移再建远程索引。
     require('../main/remote/schema').REMOTE_SCHEMA_SQL
@@ -540,6 +540,37 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
       })
     }
     if (current < 20) {
+      const { transaction } = require('../main/remote/protocol')
+      const autonomousCase = current >= 7 ? "WHEN 'autonomous' THEN 'confirm'" : ''
+      transaction(db, () => {
+        db.exec(`
+          UPDATE conversations SET permission=CASE permission
+            WHEN 'default' THEN 'plan'
+            WHEN 'readonly' THEN 'confirm'
+            ${autonomousCase}
+            ELSE permission END
+          WHERE permission IN ('default','readonly','autonomous');
+          UPDATE agent_runs SET run_spec_json=json_set(run_spec_json,'$.permission',
+            CASE json_extract(run_spec_json,'$.permission')
+              WHEN 'default' THEN 'plan'
+              WHEN 'readonly' THEN 'confirm'
+              ${autonomousCase}
+              ELSE json_extract(run_spec_json,'$.permission') END)
+          WHERE json_valid(run_spec_json) AND json_extract(run_spec_json,'$.permission')
+            IN ('default','readonly','autonomous');
+          UPDATE agent_runs SET mandate_json=json_set(mandate_json,'$.permissionMode',
+            CASE json_extract(mandate_json,'$.permissionMode')
+              WHEN 'default' THEN 'plan'
+              WHEN 'readonly' THEN 'confirm'
+              ${autonomousCase}
+              ELSE json_extract(mandate_json,'$.permissionMode') END)
+          WHERE json_valid(mandate_json) AND json_extract(mandate_json,'$.permissionMode')
+            IN ('default','readonly','autonomous');
+        `)
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+    if (current < 21) {
       const { transaction } = require('../main/remote/protocol')
       transaction(db, () => {
         if (!columnExists(db, 'agent_runs', 'todo_json')) {

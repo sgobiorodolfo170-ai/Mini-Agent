@@ -37,9 +37,9 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
 
     await win.getByTestId('nav-chat').click()
     await win.getByTestId('new-conv').click()
-    // 模式入口改为下拉（默认权限 / 自主模式），选中后由业务层决定发送路径
+    // 变更前确认：写入工具必须弹窗审批
     await win.getByTestId('agent-toggle').click()
-    await win.getByRole('menuitemradio', { name: /自主模式/ }).click()
+    await win.getByRole('menuitemradio', { name: /变更前确认/ }).click()
     // 任务态 placeholder 为「提出后续修改要求」，这里用稳定的 testid 定位输入框
     await win.getByTestId('chat-input').fill('把结果写入文件')
     await win.keyboard.press('Enter')
@@ -63,7 +63,7 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  it('完整权限：写入不再逐次确认，直接执行并留下权限来源审计', async () => {
+  it('完全访问：写入不再逐次确认，直接执行并留下权限来源审计', async () => {
     const { electronApp, win, mock, consoleErrors } = ctx
     await setupProviderAndKey(win, mock.url, 'sk-good')
 
@@ -78,7 +78,7 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     await win.getByTestId('nav-chat').click()
     await win.getByTestId('new-conv').click()
     await win.getByTestId('agent-toggle').click()
-    await win.getByRole('menuitemradio', { name: /完整权限/ }).click()
+    await win.getByRole('menuitemradio', { name: /完全访问/ }).click()
     await win.getByTestId('chat-input').fill('把结果写入文件')
     await win.keyboard.press('Enter')
 

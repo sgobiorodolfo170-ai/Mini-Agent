@@ -141,10 +141,10 @@ class RemoteCommandRouter {
       return { status: 'accepted', stopped: gateway.stopChat(message.id) }
     }
     if (c.type === 'agent.run.start') {
-      const permission = p.permission === 'readonly' ? 'readonly' : 'autonomous'
+      const permission = p.permission === 'confirm' ? 'confirm' : 'autonomous'
       const cluster = !!p.cluster
       if (cluster && permission !== 'autonomous')
-        throw remoteError('INVALID_MESSAGE', '远程只读模式不可开启集群', 400)
+        throw remoteError('INVALID_MESSAGE', '远程变更前确认模式不可开启集群', 400)
       const goal = String(p.goal || p.content || '').trim()
       if (!goal || goal.length > 16000)
         throw remoteError('INVALID_MESSAGE', '任务目标为空或超过长度限制')

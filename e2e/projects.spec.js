@@ -177,7 +177,7 @@ describe('项目工作目录', () => {
         return window.api.agent.run({
           conversationId: conversation.id,
           goal: 'WORKSPACE_INDEX_MARKER 的项目架构说明是什么？',
-          permission: 'readonly'
+          permission: 'confirm'
         })
       })
       await expect

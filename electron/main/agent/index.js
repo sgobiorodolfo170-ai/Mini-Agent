@@ -41,7 +41,12 @@ const { parseMcpServersDetailed } = require('./mcp-client')
 const runtimeLog = require('../runtime-log')
 const { getHub } = require('../events/hub')
 const { parseHooks, applyHooks } = require('../events/hooks')
-const { normalizeMandate, deriveSubMandate, authorizeToolCall } = require('./mandate')
+const {
+  normalizeMandate,
+  deriveSubMandate,
+  authorizeToolCall,
+  requiresToolConfirmation
+} = require('./mandate')
 const { LIMITS, assertClusterEnabled } = require('./cluster-policy')
 const { createSessionBridge } = require('./session-bridge')
 const acceptance = require('./acceptance')
@@ -496,14 +501,10 @@ function registerRuns(
         const write = [...new Set([...mandate.authorizedDirs.write, owner.state.workspacePath])]
         mandate.authorizedDirs = { read, write }
       }
-      let permission =
-        request.permission === 'readonly' || request.permission === 'full'
-          ? request.permission
-          : 'autonomous'
+      let permission = repos.normalizePermission(request.permission)
       if (owner) permission = owner.state.permission
-      if (mandate?.permissionMode === 'readonly') permission = 'readonly'
       if (mandate && mandate.permissionMode !== 'full' && permission === 'full')
-        permission = 'autonomous'
+        permission = mandate.permissionMode
       const maxSteps = Math.min(
         Number(settings.agentMaxSteps) || 15,
         mandate?.limits.maxSteps || Infinity
@@ -552,9 +553,7 @@ function registerRuns(
           permission,
           cluster: !!(owner ? owner.state.cluster : request.cluster),
           workspacePolicy:
-            owner && owner.state.permission !== 'readonly' && conv.projectId
-              ? 'worktree'
-              : 'shared',
+            owner && owner.state.permission !== 'confirm' && conv.projectId ? 'worktree' : 'shared',
           projectId: conv.projectId,
           kbIds: [
             ...new Set(
@@ -655,7 +654,7 @@ async function startAgentRun({
     throw new Error('非法任务关系')
   if (!parentRunId && controlMode) throw new Error('任务派生必须指定父任务')
   if (request.cluster && !['autonomous', 'full'].includes(request.permission)) {
-    throw new Error('Agent 集群仅支持自主模式或完整权限')
+    throw new Error('Agent 集群仅支持自主模式或完全访问')
   }
   return registerRuns([request], {
     parentRunId: parentRunId || null,
@@ -794,8 +793,8 @@ function createDynamicGraphNode(db, { graphId, parentRunId, key, goal }) {
     }
   }
   const permission =
-    mandate?.permissionMode === 'readonly' || ownerState.permission === 'readonly'
-      ? 'readonly'
+    mandate?.permissionMode === 'confirm' || ownerState.permission === 'confirm'
+      ? 'confirm'
       : ownerState.permission
   const settings = repos.getAllSettings(db)
   const maxSteps = Math.min(
@@ -944,9 +943,7 @@ async function launchQueuedRunInner(db, runId) {
     const useWorktree =
       project &&
       (project.workspaceMode === 'worktree' ||
-        (!!run.parentRunId &&
-          spec.workspacePolicy === 'worktree' &&
-          spec.permission !== 'readonly'))
+        (!!run.parentRunId && spec.workspacePolicy === 'worktree' && spec.permission !== 'confirm'))
     if (useWorktree) {
       try {
         const electron = require('electron')
@@ -1049,7 +1046,7 @@ async function launchQueuedRunInner(db, runId) {
     pauseNotified: false,
     mandate: normalizeMandate(safeJson(run.mandateJson)),
     traceId: run.traceId,
-    permission: spec.permission,
+    permission: repos.normalizePermission(spec.permission),
     cluster: spec.cluster,
     workspacePolicy: spec.workspacePolicy || 'shared',
     maxSteps: run.maxSteps,
@@ -1519,11 +1516,13 @@ async function doAgentRun({
     ? '\n\n当前已开启 Agent 集群：遇到可拆分的独立子任务时，先调用 run_plan 创建计划草稿，向用户展示目标、依赖、权限和工作区策略，得到明确确认后再调用 run_plan_confirm。单个临时子任务可使用 spawn_agent 或 run_dispatch；完整移交使用 run_transfer。'
     : ''
   const permissionNote =
-    state.permission === 'readonly'
-      ? '\n\n当前权限为只读任务模式：仅可使用只读工具（读文件、列目录、搜索文件、内容检索、网页搜索/抓取、会话状态查询等）。写文件、改文件、执行命令、剪贴板、打开链接、更新待办与长期记忆等写入类操作会被直接拒绝，且不会请求用户确认。请只用只读方式完成任务，不要尝试写入操作。'
-      : state.permission === 'full'
-        ? '\n\n当前权限为完整权限：普通写操作直接执行；执行命令与破坏性操作仍逐次请求用户确认。工作区不是安全沙箱，命令以当前 Windows 用户权限运行，并须严格遵守授权目录限制。'
-        : ''
+    state.permission === 'plan'
+      ? '\n\n当前权限为计划模式：修改代码或文件前，必须先输出简明实施计划（目标、步骤、涉及文件、风险），然后请求用户确认；用户确认前不得调用写入或编辑工具。只读分析与读取文件可直接执行。'
+      : state.permission === 'confirm'
+        ? '\n\n当前权限为变更前确认：读取与分析可直接执行；每次修改文件或产生副作用的操作都必须请求用户确认，不得批量绕过。'
+        : state.permission === 'full'
+          ? '\n\n当前权限为完全访问：常规操作与命令直接执行，仅破坏性操作和集群计划确认逐次请求用户确认。工作区不是安全沙箱，命令以当前 Windows 用户权限运行，并须严格遵守授权目录限制。'
+          : '\n\n当前权限为自主模式：常规读取与文件修改可直接执行；执行命令、调用外部工具及破坏性操作会请求用户确认。'
   const systemMessage = {
     role: 'system',
     content:
@@ -1676,38 +1675,17 @@ async function doAgentRun({
     })
     if (gate.blocked) return settle({ allowed: false, confirmedBy: `hook:${gate.blockedBy}` })
     if (risk === 'readonly') return settle({ allowed: true, confirmedBy: 'auto' })
-    // 只读权限：非只读工具直接拒绝，不弹确认卡；与 full 的 permission:full 标记对称。
-    // 插在 remember 会话记忆之前，保证记忆集合无法绕过 readonly 限制。
-    if (state.permission === 'readonly' && risk !== 'readonly') {
-      // 系统性策略拒绝，与 mandate.denied 同性质：落 agent_tool_calls 审计
-      repos.logToolCall(db, {
-        runId,
-        step: ++callCount,
-        tool: name,
-        args: safeArgs,
-        riskLevel: risk,
-        confirmedBy: 'permission:readonly',
-        result: null,
-        error: '授权拒绝: 只读模式不允许写入类工具',
-        durationMs: 0
-      })
-      return settle({
-        allowed: false,
-        confirmedBy: 'permission:readonly',
-        denyMessage:
-          '只读任务模式下该操作被拒绝：仅允许只读工具（读文件、搜索、网页查询等）。请改用只读方式完成，或建议用户切换到自主/完整权限。'
-      })
-    }
     if (state.stopped) return settle({ allowed: false, confirmedBy: 'stopped' })
     if (!(await getControlRuntime(db).runs.checkpoint(runId, state)))
       return settle({ allowed: false, confirmedBy: 'stopped' })
-    // 命令与破坏性操作即使用户选择完整权限，也必须在每次调用前确认。
-    const alwaysConfirm =
-      name === 'run_command' || name === 'run_plan_confirm' || risk === 'destructive'
-    if (!alwaysConfirm && state.permission === 'full')
-      return settle({ allowed: true, confirmedBy: 'permission:full' })
-    if (!alwaysConfirm && risk === 'side_effect' && state.remember.has(name))
-      return settle({ allowed: true, confirmedBy: 'session' })
+    if (
+      !requiresToolConfirmation({
+        permission: state.permission,
+        toolName: name,
+        riskLevel: risk
+      })
+    )
+      return settle({ allowed: true, confirmedBy: `permission:${state.permission}` })
     const decision = await getControlRuntime(db).approvals.decide({
       runId,
       conversationId,
@@ -2089,7 +2067,7 @@ async function retryInterruptedRun(
   const retry = await startAgentRun({
     conversationId: original.conversationId,
     goal: `${original.goal}${recoveryNote}`,
-    permission: spec.permission,
+    permission: repos.normalizePermission(spec.permission),
     cluster: spec.cluster,
     workspacePolicy: spec.workspacePolicy || 'shared',
     acceptancePolicy: safeJson(original.acceptancePolicy),

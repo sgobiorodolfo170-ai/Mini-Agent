@@ -181,7 +181,8 @@ function buildMain() {
       setAutostart: (v) => inv('autostart:set', v),
       hotkeys: () => inv('hotkeys:get'),
       setHotkeys: (m) => inv('hotkeys:set', m),
-      captureStart: () => inv('capture:start')
+      captureStart: () => inv('capture:start'),
+      startDrag: (filePath) => ipcRenderer.send('app:startDrag', filePath)
     },
     updater: {
       state: () => inv('updater:state'),

@@ -8,6 +8,7 @@ import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import dbm from '../../electron/store/db'
+import repos from '../../electron/store/repos'
 
 let dir
 let dbPath
@@ -88,8 +89,8 @@ describe('旧库迁移', () => {
     expect(conv.origin).toBe('user')
     expect(conv.parent_id).toBeNull()
     expect(conv.created_by_run).toBeNull()
-    // v7：权限列默认 default（会话级权限记忆）
-    expect(conv.permission).toBe('default')
+    // v7 新增权限列使用当前默认值；v20 迁移旧权限枚举，v21 增加任务清单
+    expect(conv.permission).toBe('autonomous')
 
     const run = db.prepare('SELECT * FROM agent_runs WHERE id = ?').get('r-legacy')
     expect(run.goal).toBe('老目标')
@@ -117,6 +118,40 @@ describe('旧库迁移', () => {
       .all()
       .map((r) => r.name)
     expect(indexes).toContain('idx_conv_parent')
+  })
+
+  it('v19 权限枚举迁移到新四级且保留确认强度', () => {
+    const migrationPath = path.join(dir, 'v19.db')
+    const db = dbm.open(migrationPath)
+    const expected = { default: 'plan', readonly: 'confirm', autonomous: 'confirm', full: 'full' }
+    for (const legacy of Object.keys(expected)) {
+      const conversation = repos.createConversation(db, { title: legacy, permission: 'autonomous' })
+      repos.updateConversation(db, conversation.id, { permission: legacy })
+      const run = repos.createRun(db, {
+        conversationId: conversation.id,
+        goal: legacy,
+        status: 'queued'
+      })
+      db.prepare('UPDATE agent_runs SET run_spec_json=?, mandate_json=? WHERE id=?').run(
+        JSON.stringify({ version: 1, permission: legacy }),
+        JSON.stringify({ permissionMode: legacy }),
+        run
+      )
+      db.prepare('UPDATE conversations SET permission=? WHERE id=?').run(legacy, conversation.id)
+    }
+    db.exec('PRAGMA user_version = 19')
+    dbm.close()
+
+    const migrated = dbm.open(migrationPath)
+    for (const [legacy, next] of Object.entries(expected)) {
+      const conversation = migrated.prepare('SELECT * FROM conversations WHERE title=?').get(legacy)
+      expect(conversation.permission).toBe(next)
+      const run = migrated
+        .prepare('SELECT * FROM agent_runs WHERE conversation_id=?')
+        .get(conversation.id)
+      expect(JSON.parse(run.run_spec_json).permission).toBe(next)
+      expect(JSON.parse(run.mandate_json).permissionMode).toBe(next)
+    }
   })
 
   it('迁移后再次打开是幂等的', () => {

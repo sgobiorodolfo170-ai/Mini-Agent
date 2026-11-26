@@ -116,7 +116,7 @@ it('Agent 自动注入项目索引与手动选择的知识库，并提供按需�
   const run = await agent.startAgentRun({
     conversationId,
     goal: '项目索引和手动知识库分别记录了什么？',
-    permission: 'readonly',
+    permission: 'confirm',
     kbIds: [repos.listKbs(dbm.get()).find((kb) => kb.kind === 'document').id]
   })
   await expect

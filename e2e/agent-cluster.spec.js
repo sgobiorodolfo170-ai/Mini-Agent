@@ -129,7 +129,7 @@ describe('Agent 集群并发派发', () => {
       const [conversation] = await window.api.conversations.list()
       return window.api.agent.run({
         conversationId: conversation.id,
-        permission: 'readonly',
+        permission: 'confirm',
         goal: '停止验收任务'
       })
     })

@@ -1,4 +1,4 @@
-const { app, clipboard, dialog, ipcMain, screen, shell } = require('electron')
+const { app, clipboard, dialog, ipcMain, nativeImage, screen, shell } = require('electron')
 const fs = require('fs')
 const pathMod = require('path')
 const dbm = require('../store/db')
@@ -13,6 +13,7 @@ const { getScheduler } = require('./probe-scheduler')
 const { getUpdater } = require('./updater')
 const { probeKey } = require('./gateway/probe')
 const { captureRegion } = require('./sys/capture')
+const { saveAttachment, isAttachmentPath, cleanupAttachments } = require('./sys/attachment-files')
 const { captureSelectedText } = require('./sys/selection')
 const exporter = require('./exporter')
 const windows = require('./windows')
@@ -175,6 +176,22 @@ function startModelDownload(id) {
 
 function registerIpc(ctx) {
   const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => fn(...args))
+  const attachmentDir = pathMod.join(app.getPath('temp'), 'MiniAgent', 'chat-attachments')
+  cleanupAttachments(attachmentDir)
+  ipcMain.on('app:startDrag', (event, filePath) => {
+    const main = windows.get('main')
+    if (!main || main.isDestroyed() || main.webContents !== event.sender) return
+    if (!isAttachmentPath(filePath, attachmentDir)) return
+    try {
+      event.sender.startDrag({
+        file: filePath,
+        files: [filePath],
+        icon: nativeImage.createFromPath(filePath)
+      })
+    } catch {
+      // 文件刚被系统清理时静默结束拖拽，截图本身仍保留在输入框中。
+    }
+  })
 
   // settings
   h('settings:get', (k) => {
@@ -702,8 +719,18 @@ function registerIpc(ctx) {
   })
   h('capture:finish', async (rect) => {
     windows.closeWindow('capture')
-    const dataUrl = await captureRegion(rect)
-    broadcast('chat:attachment', { dataUrl })
+    const shot = await captureRegion(rect)
+    let file = null
+    try {
+      file = saveAttachment(shot.png, attachmentDir)
+    } catch (error) {
+      console.error('CHAT_ATTACHMENT_SAVE_FAILED', error)
+    }
+    broadcast('chat:attachment', {
+      dataUrl: shot.dataUrl,
+      path: file ? file.path : '',
+      name: file ? file.name : '截图.png'
+    })
     windows.show('main')
     return true
   })

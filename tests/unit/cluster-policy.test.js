@@ -55,9 +55,9 @@ describe('child permission inheritance', () => {
   })
 
   it('cannot broaden a restricted parent mandate', () => {
-    const parent = deriveSubMandate(null, { ...parentState, permission: 'readonly' }, {})
+    const parent = deriveSubMandate(null, { ...parentState, permission: 'confirm' }, {})
     const child = deriveSubMandate(parent, parentState, { permission: 'full' })
-    expect(child.permissionMode).toBe('readonly')
+    expect(child.permissionMode).toBe('confirm')
     expect(child.canDelegate).toBe(false)
   })
 })

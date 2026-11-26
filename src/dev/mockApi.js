@@ -48,7 +48,7 @@ function install() {
       chatListWidth: 240,
       showBall: true,
       closeToTray: true,
-      agentAuthorizedDirs: [],
+      agentWorkingDir: null,
       agentMaxSteps: 15,
       webSearchProvider: 'auto',
       tavilyApiKey: null,
@@ -104,7 +104,7 @@ function install() {
       systemPrompt: null,
       contextPolicy: null,
       projectId: null,
-      permission: 'default',
+      permission: 'autonomous',
       origin: 'user',
       parentId: null,
       createdByRun: null,
@@ -120,7 +120,7 @@ function install() {
       systemPrompt: null,
       contextPolicy: null,
       projectId: 'proj-mock',
-      permission: 'default',
+      permission: 'autonomous',
       origin: 'user',
       parentId: null,
       createdByRun: null,
@@ -136,8 +136,8 @@ function install() {
       systemPrompt: null,
       contextPolicy: null,
       projectId: null,
-      // 演示会话级权限记忆：切走再切回，权限下拉恢复为「只读任务」
-      permission: 'readonly',
+      // 演示会话级权限记忆：切走再切回，权限下拉恢复为「变更前确认」
+      permission: 'confirm',
       origin: 'user',
       parentId: null,
       createdByRun: null,
@@ -577,9 +577,9 @@ function install() {
           systemPrompt: null,
           contextPolicy: null,
           projectId: o.projectId || null,
-          permission: ['default', 'readonly', 'autonomous', 'full'].includes(o.permission)
+          permission: ['plan', 'confirm', 'autonomous', 'full'].includes(o.permission)
             ? o.permission
-            : 'default',
+            : 'autonomous',
           origin: 'user',
           parentId: null,
           createdByRun: null,
@@ -945,11 +945,9 @@ function install() {
           emit('chat:event', { type: 'conversationRenamed', conversationId, title: conv.title })
         }
         // 会话级权限记忆：与真实后端一致，运行权限同步回会话
-        const mode = ['readonly', 'full'].includes(permission)
+        const mode = ['plan', 'confirm', 'autonomous', 'full'].includes(permission)
           ? permission
-          : permission === 'default'
-            ? 'default'
-            : 'autonomous'
+          : 'autonomous'
         conv.permission = mode
         const run = {
           id: runId,
@@ -996,9 +994,9 @@ function install() {
           conversationId,
           messages: [clone(userMsg), clone(assistant)]
         })
-        // 只读模式：mock 步骤全部为只读工具；其余模式保留含写入的演示步骤
+        // 计划与逐次确认模式先演示只读分析，其余模式展示命令执行步骤。
         const steps =
-          mode === 'readonly'
+          mode === 'plan' || mode === 'confirm'
             ? [
                 {
                   step: 1,
@@ -1059,8 +1057,8 @@ function install() {
         })
         setTimeout(() => {
           const text =
-            mode === 'readonly'
-              ? `只读任务已完成（mock）：${goal}\n\n1. 读取了项目说明\n2. 执行了网页搜索\n\n只读模式：未执行任何写入操作。`
+            mode === 'plan' || mode === 'confirm'
+              ? `任务已完成（mock）：${goal}\n\n1. 读取了项目说明\n2. 执行了网页搜索\n\n当前为${mode === 'plan' ? '计划模式，实际修改前会先展示计划' : '变更前确认模式，实际修改前会请求确认'}。`
               : `任务已完成（mock）：${goal}\n\n1. 读取了项目说明\n2. 执行了 lint 检查\n\n以上步骤均为浏览器预览模拟，不会真正修改文件。`
           assistant.content = text
           assistant.status = 'done'

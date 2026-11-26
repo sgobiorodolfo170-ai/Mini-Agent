@@ -4,8 +4,8 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useChatStore } from '../../../src/stores/chat'
 
-const c1 = { id: 'c1', title: '会话一', pinned: 0, updated_at: 2, permission: 'default' }
-const c2 = { id: 'c2', title: '会话二', pinned: 0, updated_at: 1, permission: 'readonly' }
+const c1 = { id: 'c1', title: '会话一', pinned: 0, updated_at: 2, permission: 'autonomous' }
+const c2 = { id: 'c2', title: '会话二', pinned: 0, updated_at: 1, permission: 'confirm' }
 const m1 = { id: 'm1', role: 'user', content: '你好', status: 'done' }
 const m2 = { id: 'm2', role: 'assistant', content: '旧回复', status: 'done' }
 
@@ -79,22 +79,19 @@ describe('chat store 会话操作', () => {
     expect(s.activeConv.title).toBe('会话一')
   })
 
-  it('select 恢复会话级权限记忆（含非法值回退 default）', async () => {
+  it('select 恢复会话级权限记忆（含非法值回退 autonomous）', async () => {
     const s = useChatStore()
     await s.loadConversations()
-    // c2 带 readonly：切回恢复为只读任务
     await s.select('c2')
-    expect(s.permission).toBe('readonly')
-    // 非法权限值收敛 default
+    expect(s.permission).toBe('confirm')
     s.conversations[1].permission = 'hacker'
     await s.select('c2')
-    expect(s.permission).toBe('default')
-    // c1 显式 default
+    expect(s.permission).toBe('autonomous')
     await s.select('c1')
-    expect(s.permission).toBe('default')
+    expect(s.permission).toBe('autonomous')
   })
 
-  it('setPermission 乐观更新并按会话持久化，readonly 时 agentMode 走 agent.run', async () => {
+  it('setPermission 乐观更新并按会话持久化，所有模式都走 agent.run', async () => {
     const s = useChatStore()
     await s.loadConversations()
     await s.select('c1')
@@ -104,16 +101,14 @@ describe('chat store 会话操作', () => {
       id: 'c1',
       patch: { permission: 'full' }
     })
-    // 非法值被拒绝
     await s.setPermission('godmode')
     expect(s.permission).toBe('full')
 
-    // readonly 属任务模式：send 走 agent.run 并透传权限
-    await s.setPermission('readonly')
+    await s.setPermission('confirm')
     expect(s.agentMode).toBe(true)
-    await s.send('只读任务')
+    await s.send('修改文件')
     expect(window.api.agent.run).toHaveBeenCalledWith(
-      expect.objectContaining({ permission: 'readonly' })
+      expect.objectContaining({ permission: 'confirm' })
     )
     expect(window.api.chat.send).not.toHaveBeenCalled()
   })
@@ -197,15 +192,16 @@ describe('chat store 发送路径', () => {
     const s = useChatStore()
     await s.send('第一条')
     expect(window.api.conversations.create).toHaveBeenCalledTimes(1)
-    expect(window.api.chat.send).toHaveBeenCalledWith({
+    expect(window.api.agent.run).toHaveBeenCalledWith({
       conversationId: 'cNew',
-      content: '第一条',
-      kbIds: [],
-      attachments: []
+      goal: '第一条',
+      permission: 'autonomous',
+      cluster: false,
+      kbIds: []
     })
   })
 
-  it('携带选中的知识库 id 与附件', async () => {
+  it('携带选中知识库；附件消息保留普通对话路径', async () => {
     const s = useChatStore()
     await s.select('c1')
     s.selectedKbIds = ['kb1', 'kb2']
@@ -216,6 +212,7 @@ describe('chat store 发送路径', () => {
       kbIds: ['kb1', 'kb2'],
       attachments: [{ name: 'a.txt' }]
     })
+    expect(window.api.agent.run).not.toHaveBeenCalled()
   })
 
   it('agentMode 时走 agent.run 而不是 chat.send', async () => {

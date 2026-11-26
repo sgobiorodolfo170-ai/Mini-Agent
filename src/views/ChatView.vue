@@ -241,7 +241,8 @@ async function send() {
   if (sending.value || chat.hasStreaming) return
   const content = input.value.trim()
   if (!content) return
-  const imageData = ui.pendingAttachment
+  const imageAttachment = ui.pendingAttachment
+  const imageData = imageAttachment && imageAttachment.dataUrl
   const sentTextAttachments = textAttachments.value
   const atts = [
     ...(imageData ? [{ type: 'image', dataUrl: imageData }] : []),
@@ -259,7 +260,7 @@ async function send() {
   } catch (e) {
     // 发送期间用户可能继续输入或从浏览器追加上下文，失败时不能覆盖新草稿。
     composer.restoreSent(content)
-    if (imageData && !ui.pendingAttachment) ui.pendingAttachment = imageData
+    if (imageData && !ui.pendingAttachment) ui.pendingAttachment = imageAttachment
     if (sentTextAttachments.length) {
       textAttachments.value = [...sentTextAttachments, ...textAttachments.value]
     }
@@ -560,43 +561,31 @@ const composerPlaceholder = computed(() =>
   chat.agentMode ? '提出后续修改要求' : '输入“/”使用技能'
 )
 // 输入区可访问说明（placeholder 不作为唯一标签，规范 §8.3）
-const composerHint = computed(() =>
-  chat.permission === 'readonly'
-    ? 'Enter 发送，Shift+Enter 换行；只读工具自动执行，写入操作将被拒绝'
-    : chat.agentMode
-      ? 'Enter 发送，Shift+Enter 换行；可调用工具，涉及写入的操作将请求确认'
-      : 'Enter 发送，Shift+Enter 换行'
-)
-// 权限四级：默认权限（纯对话）/ 只读任务（仅只读工具）/ 自主模式（写操作逐次确认）/ 完整权限（命令仍逐次确认）
-// 选中值写回 chat.permission（按会话持久化），真实决定 agent.run 的确认策略
-const PERMISSION_META = {
-  default: { label: '默认权限', hint: '普通对话，不调用工具', icon: 'chat' },
-  readonly: {
-    label: '只读任务',
-    hint: '只读工具自动执行，写入类操作直接拒绝',
-    icon: 'eye'
-  },
-  autonomous: {
-    label: '自主模式',
-    hint: '可调用工具，涉及写入的操作将请求确认',
-    icon: 'shield'
-  },
-  full: {
-    label: '完整权限',
-    hint: '可调用工具，普通写操作直接执行；命令与破坏性操作仍逐次确认',
-    icon: 'shield'
+const composerHint = computed(() => {
+  const hints = {
+    plan: 'Enter 发送，Shift+Enter 换行；修改文件前先展示计划并等待确认',
+    confirm: 'Enter 发送，Shift+Enter 换行；每次修改文件前都会请求确认',
+    autonomous: 'Enter 发送，Shift+Enter 换行；常规操作直接执行，有风险时请求确认',
+    full: 'Enter 发送，Shift+Enter 换行；仅破坏性操作请求确认'
   }
+  return hints[chat.permission] || hints.autonomous
+})
+const PERMISSION_META = {
+  plan: { label: '计划模式', hint: '编辑前先出计划', icon: 'listCheck' },
+  confirm: { label: '变更前确认', hint: '改文件前先问我', icon: 'clipboard' },
+  autonomous: { label: '自主模式', hint: '在有风险时询问', icon: 'shield' },
+  full: { label: '完全访问', hint: '减少确认次数', icon: 'terminal' }
 }
 const modeAction = computed(() => {
-  const cur = PERMISSION_META[chat.permission] || PERMISSION_META.default
+  const cur = PERMISSION_META[chat.permission] || PERMISSION_META.autonomous
   return {
     id: chat.permission,
     label: cur.label,
     icon: cur.icon,
-    selected: chat.permission !== 'default',
+    selected: true,
     enabled: true,
     hint: cur.hint,
-    options: ['default', 'readonly', 'autonomous', 'full'].map((id) => ({
+    options: ['plan', 'confirm', 'autonomous', 'full'].map((id) => ({
       id,
       label: PERMISSION_META[id].label,
       hint: PERMISSION_META[id].hint,
@@ -608,8 +597,7 @@ const modeAction = computed(() => {
 function selectMode(id) {
   if (!PERMISSION_META[id]) return
   chat.setPermission(id)
-  // 权限降到默认/只读时集群无意义（spawn_agent 是写入类必被拒），一并关闭
-  if (id === 'default' || id === 'readonly') chat.agentCluster = false
+  if (id === 'plan' || id === 'confirm') chat.agentCluster = false
 }
 
 // 添加能力：项目现有的附件入口是截图（Alt+S 同一链路），不虚构文件/网页菜单
@@ -620,6 +608,14 @@ async function addAttachment() {
   } catch (e) {
     ui.toast('启动截图失败：' + String((e && e.message) || e), 'error')
   }
+}
+function dragAttachment(event) {
+  const filePath = ui.pendingAttachment && ui.pendingAttachment.path
+  if (!filePath) {
+    event.preventDefault()
+    return
+  }
+  window.api.app.startDrag(filePath)
 }
 
 // 上下文入口：项目现有的知识库选择（真实检索能力），保留在输入区左侧
@@ -642,14 +638,13 @@ const clusterAction = computed(() => ({
   label: 'Agent 集群',
   icon: 'cluster',
   active: chat.agentCluster,
-  // 集群依赖 spawn_agent（写入类），只读/默认模式下必被拒，不开放
+  // 集群依赖派发写入操作，计划与逐次确认模式下不开放
   enabled: ['autonomous', 'full'].includes(chat.permission),
-  hint:
-    chat.permission === 'default' || chat.permission === 'readonly'
-      ? '切到自主模式或完整权限后可开启集群'
-      : chat.agentCluster
-        ? '已开启：可将独立子任务并行派发给多个子 Agent'
-        : '开启后可将独立子任务并行派发给多个子 Agent'
+  hint: ['plan', 'confirm'].includes(chat.permission)
+    ? '切到自主模式或完全访问后可开启集群'
+    : chat.agentCluster
+      ? '已开启：可将独立子任务并行派发给多个子 Agent'
+      : '开启后可将独立子任务并行派发给多个子 Agent'
 }))
 function toggleCluster() {
   if (!['autonomous', 'full'].includes(chat.permission)) return
@@ -1458,11 +1453,15 @@ function startBrowserResize(e) {
                   data-testid="composer-attachment"
                 >
                   <img
-                    :src="ui.pendingAttachment"
-                    class="h-10 rounded-lg border border-line-subtle"
+                    :src="ui.pendingAttachment.dataUrl"
+                    class="h-10 cursor-grab select-none rounded-lg border border-line-subtle active:cursor-grabbing"
                     alt="截图附件"
+                    title="拖拽截图可保存到桌面或文件夹"
+                    draggable="false"
+                    data-testid="composer-attachment-image"
+                    @mousedown.left="dragAttachment"
                   />
-                  <span class="text-ink-secondary">截图附件</span>
+                  <span class="text-ink-secondary">截图附件 · 拖拽保存</span>
                   <button class="text-link hover:underline" @click="ui.pendingAttachment = null">
                     移除
                   </button>
