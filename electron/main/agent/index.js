@@ -1212,12 +1212,24 @@ function afterAcceptance(db, run, result) {
   runQueue.schedule(db)
 }
 
-function finishRun(db, run, { status, reason, content, stepsUsed, acceptanceStatus }) {
+function finishRun(db, run, { status, reason, content, stepsUsed, acceptanceStatus, meta }) {
+  let messageMeta
   if (!repos.isRunTerminal(run.status)) {
     transaction(db, () => {
       transition(db, run.id, { status, stepsUsed, acceptanceStatus })
       db.prepare('UPDATE agent_runs SET finished_reason=? WHERE id=?').run(reason || status, run.id)
-      repos.updateMessage(db, run.assistantMessageId, { content: content || '', status })
+      // 运行产出的附加元数据（如知识库引用 kbRefs）合并进 assistant 消息原有的 meta（含 agentRunId），不整体覆盖
+      if (meta && Object.keys(meta).length) {
+        messageMeta = {
+          ...(safeJson(repos.getMessage(db, run.assistantMessageId)?.meta) || {}),
+          ...meta
+        }
+      }
+      repos.updateMessage(db, run.assistantMessageId, {
+        content: content || '',
+        status,
+        ...(messageMeta ? { meta: messageMeta } : {})
+      })
       repos.touchConversation(db, run.conversationId)
     })
   } else {
@@ -1234,7 +1246,8 @@ function finishRun(db, run, { status, reason, content, stepsUsed, acceptanceStat
     conversationId: run.conversationId,
     msgId: run.assistantMessageId,
     content,
-    status
+    status,
+    ...(messageMeta ? { meta: messageMeta } : {})
   })
   broadcast('agent:event', {
     type: 'done',
@@ -1554,6 +1567,8 @@ async function doAgentRun({
   let lastDecision = { allowed: true, confirmedBy: 'auto' }
   let callCount = 0
   let finalContent = ''
+  // 当前这次模型调用已流出的正文：用户停止时保留已生成内容（与普通对话路径一致），而不是清空
+  let streamedContent = ''
   let stepsUsed = 0
   let status = 'done'
   let failureReason = null
@@ -1628,6 +1643,7 @@ async function doAgentRun({
     if (Number.isFinite(tokenLimit)) payload.max_tokens = tokenLimit
     if (Number(params.temperature) >= 0) payload.temperature = Number(params.temperature)
     if (Number(params.topP) > 0) payload.top_p = Number(params.topP)
+    streamedContent = ''
     const r = await chatStream(
       { baseUrl: provider.base_url, apiKey, payload },
       {
@@ -1640,6 +1656,7 @@ async function doAgentRun({
             noteStaleEvent('delta')
             return
           }
+          streamedContent += d
           broadcast('chat:event', {
             type: 'delta',
             conversationId,
@@ -1872,6 +1889,8 @@ async function doAgentRun({
     stepsUsed = Math.max(stepsUsed, state.stepsUsed || 0)
     if (e && e.name === 'AbortError') {
       status = 'stopped'
+      // 用户停止：保留已流出的正文（界面刚看到的内容不回退为空）；移交/替换等非用户停止不写入
+      if (state.stopped && streamedContent) finalContent = streamedContent
     } else {
       status = 'error'
       failureReason = e && e.kind === 'timeout' ? 'model_timeout' : 'runner_error'
@@ -1943,7 +1962,12 @@ async function doAgentRun({
         : failureReason || state.stopReason,
     content: finalContent,
     stepsUsed,
-    acceptanceStatus: acceptancePolicy && status === 'done' ? 'pending' : null
+    acceptanceStatus: acceptancePolicy && status === 'done' ? 'pending' : null,
+    // 四级权限后所有消息都是 agent 运行：知识库引用要像普通对话路径一样挂到消息 meta，供「引用」角标展示
+    meta:
+      status === 'done' && (knowledgeResult.refs || []).length
+        ? { kbRefs: knowledgeResult.refs }
+        : undefined
   })
   if (acceptancePolicy && status === 'done') {
     acceptance.queueAcceptance(

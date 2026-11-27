@@ -500,4 +500,45 @@ describe('Agent 首流挂起', () => {
       .toMatchObject({ status: 'stopped', finishedReason: 'user', stepsUsed: 1 })
     expect(repos.getMessage(dbm.get(), assistantMsgId).status).toBe('stopped')
   })
+
+  it('user stop keeps the streamed partial content instead of clearing it', async () => {
+    // 四级权限后所有消息都是 agent 运行：停止行为要与普通对话路径一致（保留已生成内容）
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      body: (async function* () {
+        yield Buffer.from(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: '部分回答' } }] })}\n\n`
+        )
+        await new Promise(() => {})
+      })()
+    }))
+    repos.setSetting(dbm.get(), 'agentStreamTimeouts', {
+      connectTimeoutMs: 0,
+      firstByteTimeoutMs: 5000,
+      idleTimeoutMs: 0,
+      totalTimeoutMs: 0
+    })
+    const streaming = new Promise((resolve) => {
+      const off = getHub().on('run.heartbeat', (event) => {
+        if (event.payload.phase !== 'model_streaming') return
+        off()
+        resolve(event.payload)
+      })
+    })
+    const { runId, assistantMsgId } = await agent.startAgentRun({
+      conversationId,
+      goal: '停止后保留正文',
+      permission: 'full'
+    })
+    await expect(streaming).resolves.toMatchObject({ runId })
+    expect(agent.stopRun(runId, 'user')).toBe(true)
+    await expect
+      .poll(() => agent.getRunStatus(runId), { timeout: 2000 })
+      .toMatchObject({ status: 'stopped', finishedReason: 'user' })
+    expect(repos.getMessage(dbm.get(), assistantMsgId)).toMatchObject({
+      status: 'stopped',
+      content: '部分回答'
+    })
+  })
 })
