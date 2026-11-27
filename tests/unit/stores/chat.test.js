@@ -14,8 +14,9 @@ function stubApi() {
   const api = {
     conversations: {
       list: vi.fn(async () => [...list]),
-      create: vi.fn(async () => {
-        const c = { id: 'cNew', title: '新会话' }
+      create: vi.fn(async (o) => {
+        // 与真实后端契约一致：回带回传入的权限字段
+        const c = { id: 'cNew', title: '新会话', permission: o && o.permission }
         list.push(c)
         return c
       }),
@@ -79,14 +80,14 @@ describe('chat store 会话操作', () => {
     expect(s.activeConv.title).toBe('会话一')
   })
 
-  it('select 恢复会话级权限记忆（含非法值回退 autonomous）', async () => {
+  it('select 恢复会话级权限记忆（未识别取值回退 confirm，不放大）', async () => {
     const s = useChatStore()
     await s.loadConversations()
     await s.select('c2')
     expect(s.permission).toBe('confirm')
     s.conversations[1].permission = 'hacker'
     await s.select('c2')
-    expect(s.permission).toBe('autonomous')
+    expect(s.permission).toBe('confirm')
     await s.select('c1')
     expect(s.permission).toBe('autonomous')
   })
@@ -199,6 +200,20 @@ describe('chat store 发送路径', () => {
       cluster: false,
       kbIds: []
     })
+  })
+
+  it('无活动会话时首条消息保留所选模式（选 plan 后发送不再丢模式）', async () => {
+    const s = useChatStore()
+    await s.setPermission('plan')
+    await s.send('先出计划')
+    expect(window.api.conversations.create).toHaveBeenCalledWith(
+      expect.objectContaining({ permission: 'plan' })
+    )
+    expect(window.api.agent.run).toHaveBeenCalledWith(
+      expect.objectContaining({ permission: 'plan' })
+    )
+    // 会话创建后 pill 仍显示所选模式
+    expect(s.permission).toBe('plan')
   })
 
   it('携带选中知识库；附件消息保留普通对话路径', async () => {

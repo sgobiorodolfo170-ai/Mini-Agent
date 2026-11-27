@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
@@ -113,6 +113,38 @@ describe('RemoteCommandRouter', () => {
         'tls'
       )
     ).rejects.toThrow(/变更前确认模式不可开启集群/)
+  })
+
+  it('远程权限白名单：autonomous 原样，plan/full/未指定一律按 confirm', async () => {
+    const agentModule = require('../../electron/main/agent')
+    const spy = vi.spyOn(agentModule, 'startAgentRun').mockResolvedValue({
+      runId: 'run-whitelist',
+      reused: false
+    })
+    const authCtx = { deviceId: device.device_id, role: 'operator' }
+    try {
+      for (const permission of [undefined, 'plan', 'full', 'confirm']) {
+        await router.execute(
+          authCtx,
+          cmd('agent.run.start', { goal: 'test', permission }),
+          'tls'
+        )
+      }
+      await router.execute(
+        authCtx,
+        cmd('agent.run.start', { goal: 'test', permission: 'autonomous' }),
+        'tls'
+      )
+      expect(spy.mock.calls.map((call) => call[0].permission)).toEqual([
+        'confirm',
+        'confirm',
+        'confirm',
+        'confirm',
+        'autonomous'
+      ])
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('明文模式拒绝 Agent 启动', async () => {

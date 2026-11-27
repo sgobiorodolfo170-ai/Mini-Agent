@@ -141,7 +141,9 @@ class RemoteCommandRouter {
       return { status: 'accepted', stopped: gateway.stopChat(message.id) }
     }
     if (c.type === 'agent.run.start') {
-      const permission = p.permission === 'confirm' ? 'confirm' : 'autonomous'
+      // 远程只支持变更前确认与自主模式（落地方案 §5.8/D6）：autonomous 原样；
+      // plan/full/旧值/未指定一律按 confirm，不放大。会话权限由 registerRuns 写回。
+      const permission = p.permission === 'autonomous' ? 'autonomous' : 'confirm'
       const cluster = !!p.cluster
       if (cluster && permission !== 'autonomous')
         throw remoteError('INVALID_MESSAGE', '远程变更前确认模式不可开启集群', 400)

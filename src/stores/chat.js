@@ -89,14 +89,20 @@ export const useChatStore = defineStore('chat', {
     async select(id) {
       this.activeId = id
       this.messages = await window.api.conversations.messages(id)
-      // 会话级权限记忆：切回会话恢复上次的权限级别
+      // 会话级权限记忆：切回会话恢复上次的权限级别；未识别取值按 confirm 处理（不放大）
       const conv = this.conversations.find((c) => c.id === id)
       const p = conv && conv.permission
-      this.permission = ['plan', 'confirm', 'autonomous', 'full'].includes(p) ? p : 'autonomous'
+      this.permission = ['plan', 'confirm', 'autonomous', 'full'].includes(p) ? p : 'confirm'
       if (this.permission === 'plan' || this.permission === 'confirm') this.agentCluster = false
     },
     async create(opts = {}) {
-      const c = await window.api.conversations.create(plain(opts))
+      // 无活动会话时把当前选中的权限带给新会话，首次发送不丢模式（落地方案 §5.7）；
+      // 已有活动会话时不传，新会话取后端默认值（autonomous），不隐式继承上一个会话的权限
+      const payload =
+        this.activeId || opts.permission !== undefined
+          ? opts
+          : { ...opts, permission: this.permission }
+      const c = await window.api.conversations.create(plain(payload))
       await this.loadConversations()
       await this.select(c.id)
       return c
