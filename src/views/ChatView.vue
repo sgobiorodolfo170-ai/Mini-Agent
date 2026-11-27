@@ -354,13 +354,21 @@ function openProjectDialog() {
 }
 async function pickProjectDir() {
   const d = await window.api.dialog.pickDir()
-  if (d) projectPath.value = d
+  if (!d) return
+  projectPath.value = d
+  // 名称留空时自动取所选目录名
+  if (!projectName.value.trim()) projectName.value = dirBaseName(d)
+}
+function dirBaseName(p) {
+  const parts = String(p).split(/[\\/]+/).filter(Boolean)
+  const last = parts.length ? parts[parts.length - 1] : ''
+  return last.replace(/:$/, '')
 }
 async function submitProject() {
   if (savingProject.value) return
-  const name = projectName.value.trim()
   const dir = projectPath.value.trim()
-  if (!name || !dir) return
+  if (!dir) return
+  const name = projectName.value.trim() || dirBaseName(dir)
   savingProject.value = true
   try {
     const p = await projects.create({
@@ -1593,7 +1601,7 @@ function startBrowserResize(e) {
             v-model="projectName"
             data-testid="project-name"
             data-autofocus
-            placeholder="如：Mini Agent 开发"
+            placeholder="如：Mini Agent 开发（留空自动取目录名）"
             class="field-input"
             @keydown.enter="submitProject"
           />
@@ -1685,7 +1693,7 @@ function startBrowserResize(e) {
         <button
           class="btn-primary text-sm"
           data-testid="project-confirm"
-          :disabled="!projectName.trim() || !projectPath.trim() || savingProject"
+          :disabled="!projectPath.trim() || savingProject"
           @click="submitProject"
         >
           {{ savingProject ? '添加中…' : '添加' }}

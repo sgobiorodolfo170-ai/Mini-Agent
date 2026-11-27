@@ -303,7 +303,7 @@ async function closeWindow() {
 
       <!-- 通知区：不抢焦点，错误可手动关闭（F22），有播报语义（F20） -->
       <div
-        class="fixed top-3 left-1/2 -translate-x-1/2 z-[80] space-y-2 pointer-events-none w-[min(420px,90vw)]"
+        class="fixed top-12 left-1/2 -translate-x-1/2 z-[80] space-y-2 pointer-events-none w-[min(420px,90vw)]"
       >
         <div
           v-for="t in ui.toasts"

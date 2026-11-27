@@ -261,4 +261,42 @@ describe('项目工作目录', () => {
     await win.getByText('内置公共目录（独立会话）', { exact: true }).waitFor()
     expect(unexpectedErrors(ctx.consoleErrors)).toEqual([])
   })
+
+  it('添加项目名称留空自动取目录名；提示不压标题栏；选中会话卡片加深', async () => {
+    const { electronApp, win, consoleErrors } = ctx
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-autoname-'))
+    try {
+      await patchOpenDialog(electronApp, dir)
+      await win.getByTestId('nav-chat').waitFor({ timeout: 15000 })
+      await win.getByTestId('project-add').click()
+      // 名称留空，只选目录 → 名称自动回填目录名
+      await win.getByTestId('project-pick').click()
+      await expect.poll(() => win.getByTestId('project-name').inputValue()).toBe(path.basename(dir))
+      await win.getByTestId('project-confirm').click()
+      await win
+        .locator('[data-testid="project-item"]', { hasText: path.basename(dir) })
+        .waitFor()
+
+      // 成功提示 toast 位于标题栏（40px）之下，不再压在标题栏上
+      const toast = win.getByText(/项目已添加/)
+      await toast.waitFor()
+      const toastTop = (await toast.boundingBox()).y
+      expect(toastTop).toBeGreaterThanOrEqual(40)
+
+      // 当前选中会话卡片背景与列表底色（panel）不同（加深一档）
+      await win.getByTestId('new-conv').click()
+      const row = win.locator('[data-testid="conv-item"][aria-current="true"]')
+      await row.waitFor()
+      const rowBg = await row.evaluate((el) => getComputedStyle(el).backgroundColor)
+      const listBg = await row.evaluate((el) => {
+        const list = el.closest('.scroll-region')
+        return list ? getComputedStyle(list).backgroundColor : null
+      })
+      expect(rowBg).toBeTruthy()
+      expect(rowBg).not.toBe(listBg)
+      expect(unexpectedErrors(consoleErrors)).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -5,6 +5,8 @@
   --bg-chrome: #f0f1f3;
   /* 会话区/导航/标题栏统一底色（由选择元素调色得出，比 chrome 更浅） */
   --bg-panel: #f5f5f5;
+  /* 会话列表选中卡片：比 panel 深一档 */
+  --bg-panel-active: #eaeaed;
   --bg-surface: #ffffff;
   --bg-subtle: #f1f5f9;
   --bg-elevated: #ffffff;
@@ -54,6 +56,7 @@ html.dark {
   --bg-canvas: #0f1117;
   --bg-chrome: #151821;
   --bg-panel: #1a1e28;
+  --bg-panel-active: #151922;
   --bg-surface: #171b24;
   --bg-subtle: #1e2430;
   --bg-elevated: #222938;
