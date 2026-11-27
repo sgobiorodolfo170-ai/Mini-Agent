@@ -71,6 +71,10 @@ async function syncFromStore() {
   browserEnabled.value = settings.settings.browserEnabled !== false
   browserAllowPrivateNetwork.value = settings.settings.browserAllowPrivateNetwork === true
   computerEnabled.value = settings.settings.computerUseEnabled === true
+  // 向量模型 CPU 占用档位：未设置或非法值回退最低档
+  kbEmbedCpuLevel.value = ['low', 'mid', 'high'].includes(String(settings.settings.kbEmbedCpuLevel))
+    ? String(settings.settings.kbEmbedCpuLevel)
+    : 'low'
   syncHooks()
   try {
     const result = await validateMcpConfiguration(raw)
@@ -337,6 +341,15 @@ async function probeAll(p) {
 }
 
 // ---------- 本地嵌入模型（知识库 RAG 本地向量） ----------
+const kbEmbedCpuLevel = ref('low')
+async function saveEmbedCpuLevel() {
+  try {
+    await settings.set('kbEmbedCpuLevel', kbEmbedCpuLevel.value)
+    ui.toast('向量模型 CPU 占用档位已保存', 'success')
+  } catch (e) {
+    ui.toast('保存失败：' + String((e && e.message) || e), 'error')
+  }
+}
 async function downloadPkg(p) {
   try {
     const r = await settings.downloadModel(p.id)
@@ -1537,6 +1550,22 @@ async function openLogFolder() {
                   </tr>
                 </tbody>
               </table>
+            </div>
+            <div class="card p-4 space-y-2">
+              <span class="field-label">向量模型 CPU 占用档位</span>
+              <select
+                v-model="kbEmbedCpuLevel"
+                data-testid="kb-embed-cpu-level"
+                class="field-input max-w-xs"
+                @change="saveEmbedCpuLevel"
+              >
+                <option value="low">低（默认 · 1 线程，最小占用）</option>
+                <option value="mid">中（4 线程）</option>
+                <option value="high">高（不限制，使用全部核心）</option>
+              </select>
+              <p class="field-help mt-1">
+                控制知识库向量模型（onnxruntime）推理线程数，避免索引/检索时占满 CPU 导致窗口卡顿；默认最低档。调整后下一次嵌入批次生效。
+              </p>
             </div>
             <div class="text-xs text-ink-muted">
               模型来源：HuggingFace 镜像（hf-mirror.com），存放于数据目录 models/ 下。

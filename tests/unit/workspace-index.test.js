@@ -48,9 +48,13 @@ function seedEmbedding() {
 }
 
 async function waitForDone(kbId) {
+  // 等待 done 进度事件（而非「已插入文档均非 pending」）：逐文档让步的流水线
+  // 中间态里可能只有部分文档已插入，不能作为完成依据
   for (let i = 0; i < 200; i++) {
-    const docs = repos.listDocs(dbm.get(), kbId)
-    if (docs.length && docs.every((doc) => doc.status !== 'pending')) return docs
+    const done = events.find(
+      (e) => e.channel === 'kb:progress' && e.payload?.kbId === kbId && e.payload?.done
+    )
+    if (done) return repos.listDocs(dbm.get(), kbId)
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
   throw new Error('索引等待超时')
@@ -124,5 +128,20 @@ describe('项目工作区索引', () => {
     expect(result.error).toMatch(/Embedding/)
     expect(repos.getProjectKb(dbm.get(), project.id)).toMatchObject({ kind: 'workspace' })
     expect(repos.listDocs(dbm.get(), result.kbId)).toEqual([])
+  })
+
+  it('项目索引懒加载：deferMs 内不处理文档，到点后自动构建', async () => {
+    seedEmbedding()
+    fs.writeFileSync(path.join(dir, 'README.md'), '# WORKSPACE_INDEX_MARKER\n\n项目架构说明')
+    const project = repos.createProject(dbm.get(), { name: '懒加载项目', path: dir })
+    const started = rag.startProjectIndex({ projectId: project.id, deferMs: 150 })
+    expect(started.started).toBe(true)
+    // 延迟窗口内：KB 已建、文档尚未处理（向量模型也未启动）
+    expect(repos.listDocs(dbm.get(), started.kbId)).toEqual([])
+    await expect
+      .poll(() => repos.listDocs(dbm.get(), started.kbId).length, { timeout: 3000 })
+      .toBe(1)
+    const docs = repos.listDocs(dbm.get(), started.kbId)
+    expect(docs[0].status).toBe('ready')
   })
 })

@@ -121,14 +121,28 @@ function waitForIdle() {
   return new Promise((resolve) => idleWaiters.push(resolve))
 }
 
-async function getSession(modelsRoot, pkg, ortImpl = require('onnxruntime-node')) {
+// 向量模型 CPU 占用档位（用户可调，默认最低）：低=1 线程，中=4 线程，高=不限制（ORT 默认全部核心）。
+const CPU_TIERS = { low: 1, mid: 4, high: 0 }
+
+function normalizeCpuLevel(level) {
+  return Object.prototype.hasOwnProperty.call(CPU_TIERS, level) ? level : 'low'
+}
+
+function sessionOptionsFor(cpuLevel) {
+  const opts = { graphOptimizationLevel: 'all' }
+  const threads = CPU_TIERS[normalizeCpuLevel(cpuLevel)]
+  if (threads > 0) opts.intraOpNumThreads = threads
+  return opts
+}
+
+async function getSession(modelsRoot, pkg, ortImpl = require('onnxruntime-node'), cpuLevel = 'low') {
   if (isShuttingDown()) throw new Error('应用正在退出，已取消模型加载')
-  const key = pkg.id
+  const level = normalizeCpuLevel(cpuLevel)
+  // 档位参与缓存键：切换档位后下一次嵌入用新选项重建会话
+  const key = pkg.id + ':' + level
   if (sessions.has(key)) return sessions.get(key)
   const modelFile = onnxPath(modelsRoot, pkg)
-  const session = await ortImpl.InferenceSession.create(modelFile, {
-    graphOptimizationLevel: 'all'
-  })
+  const session = await ortImpl.InferenceSession.create(modelFile, sessionOptionsFor(level))
   sessions.set(key, session)
   return session
 }
@@ -150,12 +164,19 @@ async function disposeSessions() {
 }
 
 // 高层入口：本地嵌入一批文本。queryMode 时自动加 BGE 查询指令前缀。
-async function embedTextsLocal({ modelsRoot, pkg, texts, queryMode = false, batchSize = 8 }) {
+async function embedTextsLocal({
+  modelsRoot,
+  pkg,
+  texts,
+  queryMode = false,
+  batchSize = 8,
+  cpuLevel = 'low'
+}) {
   if (isShuttingDown()) throw new Error('应用正在退出，已取消嵌入任务')
   beginEmbed()
   try {
     const ortImpl = require('onnxruntime-node')
-    const session = await getSession(modelsRoot, pkg, ortImpl)
+    const session = await getSession(modelsRoot, pkg, ortImpl, cpuLevel)
     const tokenizer = loadTokenizer(packageDir(modelsRoot, pkg))
     return await embedWithSession({
       session,
@@ -177,6 +198,8 @@ module.exports = {
   buildFeeds,
   embedWithSession,
   getSession,
+  normalizeCpuLevel,
+  sessionOptionsFor,
   clearSessionCache,
   disposeSessions,
   embedTextsLocal

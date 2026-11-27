@@ -40,7 +40,9 @@ async function embedBatch(db, kb, texts, { queryMode = false, modelsRoot } = {})
     if (!localModels.isDownloaded(root, pkg)) {
       throw new Error('本地嵌入模型尚未下载，请到「设置 → 本地嵌入模型」一键下载')
     }
-    return embedTextsLocal({ modelsRoot: root, pkg, texts, queryMode })
+    // CPU 占用档位：设置 kbEmbedCpuLevel（low 默认 / mid / high），未设置或非法值按最低档
+    const cpuLevel = repos.getSetting(db, 'kbEmbedCpuLevel')
+    return embedTextsLocal({ modelsRoot: root, pkg, texts, queryMode, cpuLevel })
   }
   const provider = repos.getProvider(db, kb.embedProviderId)
   if (!provider) throw new Error('Embedding 供应商不存在')
@@ -125,6 +127,8 @@ async function importDocs({ kbId, paths, existingDocs = null }) {
   let failed = 0
   let skipped = 0
   for (const p of paths) {
+    // 让出主线程：逐文件处理间隙给渲染进程 IPC 喘息，避免长任务卡窗口
+    await new Promise((resolve) => setImmediate(resolve))
     if (isShuttingDown()) {
       broadcast('kb:progress', {
         kbId,
@@ -199,6 +203,8 @@ async function rebuildKb({ kbId }) {
   const total = docs.length
   let done = 0
   for (const d of docs) {
+    // 让出主线程，同 importDocs
+    await new Promise((resolve) => setImmediate(resolve))
     if (isShuttingDown()) {
       broadcast('kb:progress', {
         kbId,
@@ -327,7 +333,7 @@ function workspaceEmbeddingError(db, kb) {
 
 const activeProjectIndexes = new Set()
 
-function startProjectIndex({ projectId, rebuild = false }) {
+function startProjectIndex({ projectId, rebuild = false, deferMs = 0 }) {
   const db = dbm.get()
   const project = repos.getProject(db, projectId)
   if (!project) throw new Error('项目不存在')
@@ -373,8 +379,11 @@ function startProjectIndex({ projectId, rebuild = false }) {
     total: 0,
     status: 'scanning'
   })
-  rebuildKb({ kbId: kb.id })
-    .then((result) => {
+  const run = () => {
+    // 懒加载兜底：延迟期间应用退出则不再启动向量模型
+    if (isShuttingDown()) return
+    rebuildKb({ kbId: kb.id })
+      .then((result) => {
       if (result?.aborted) return
       if (result?.failed) {
         broadcast('app:notice', {
@@ -398,6 +407,10 @@ function startProjectIndex({ projectId, rebuild = false }) {
       })
     })
     .finally(() => activeProjectIndexes.delete(kb.id))
+  }
+  // 懒加载：deferMs > 0 时延迟启动，让「添加项目」的对话框与提示先完成渲染
+  if (deferMs > 0) setTimeout(run, deferMs)
+  else run()
   return { started: true, kbId: kb.id }
 }
 

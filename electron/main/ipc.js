@@ -390,7 +390,10 @@ function registerIpc(ctx) {
       workspaceConflictStrategy: conflictStrategy
     })
     const workspaceIndex =
-      o && o.createWorkspaceIndex === true ? rag.startProjectIndex({ projectId: r.id }) : null
+      o && o.createWorkspaceIndex === true
+        ? // 懒加载：延迟 3s 启动索引与向量模型，避免添加项目瞬间主窗口卡顿
+          rag.startProjectIndex({ projectId: r.id, deferMs: 3000 })
+        : null
     broadcast('projects:changed', {})
     return workspaceIndex ? { ...r, workspaceIndex } : r
   })

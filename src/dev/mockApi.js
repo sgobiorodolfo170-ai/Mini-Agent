@@ -52,6 +52,7 @@ function install() {
       webSearchProvider: 'auto',
       tavilyApiKey: null,
       agentMcpServers: null,
+      kbEmbedCpuLevel: 'low',
       agentHooks: '[]',
       chatSampling: {}
     },

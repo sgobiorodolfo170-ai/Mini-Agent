@@ -4,7 +4,10 @@ import {
   l2normalize,
   poolCls,
   buildFeeds,
-  embedWithSession
+  embedWithSession,
+  getSession,
+  normalizeCpuLevel,
+  sessionOptionsFor
 } from '../../electron/main/rag/embed-local'
 
 // 合成词表：指令与测试文本的每个字一个 token，便于断言
@@ -64,6 +67,52 @@ describe('l2normalize / poolCls', () => {
     const out = poolCls([9, 9, 8, 8, 7, 7, 6, 6], 2, 2, 2)
     expect([...out[0]]).toEqual([9, 9])
     expect([...out[1]]).toEqual([7, 7])
+  })
+})
+
+describe('向量模型 CPU 占用档位', () => {
+  it('档位映射：低=1 线程，中=4 线程，高=不限制；非法值回退最低档', () => {
+    expect(sessionOptionsFor('low')).toEqual({
+      graphOptimizationLevel: 'all',
+      intraOpNumThreads: 1
+    })
+    expect(sessionOptionsFor('mid')).toEqual({
+      graphOptimizationLevel: 'all',
+      intraOpNumThreads: 4
+    })
+    expect(sessionOptionsFor('high')).toEqual({ graphOptimizationLevel: 'all' })
+    expect(sessionOptionsFor(undefined)).toEqual({
+      graphOptimizationLevel: 'all',
+      intraOpNumThreads: 1
+    })
+    expect(sessionOptionsFor('turbo')).toEqual({
+      graphOptimizationLevel: 'all',
+      intraOpNumThreads: 1
+    })
+    expect(normalizeCpuLevel('mid')).toBe('mid')
+    expect(normalizeCpuLevel('nope')).toBe('low')
+  })
+
+  it('getSession 按档位传 intraOpNumThreads，换档后重建会话、同档复用缓存', async () => {
+    const created = []
+    const ort = {
+      Tensor: FakeTensor,
+      InferenceSession: {
+        create: async (_file, opts) => {
+          created.push(opts)
+          return { inputNames: ['input_ids'], outputNames: ['last_hidden_state'] }
+        }
+      }
+    }
+    const pkg = { id: 'bge-small-zh-v1.5:fp32', model: 'bge-small-zh-v1.5', quant: 'fp32' }
+    const root = 'C:\\models'
+    await getSession(root, pkg, ort, 'low')
+    await getSession(root, pkg, ort, 'mid')
+    expect(created).toHaveLength(2)
+    expect(created[0].intraOpNumThreads).toBe(1)
+    expect(created[1].intraOpNumThreads).toBe(4)
+    await getSession(root, pkg, ort, 'mid')
+    expect(created).toHaveLength(2)
   })
 })
 
