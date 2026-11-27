@@ -1,15 +1,15 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import UiDialog from './UiDialog.vue'
 import UiIcon from './UiIcon.vue'
 import { useAgentStore } from '../stores/agent'
 
 const agent = useAgentStore()
 const card = computed(() => agent.confirms[0] || null)
-const remember = ref(false)
 
-const riskText = { side_effect: '副作用', destructive: '破坏性' }
+const riskText = { routine: '常规变更', side_effect: '副作用', destructive: '破坏性' }
 const riskCls = {
+  routine: 'bg-ok text-ok-ink',
   side_effect: 'bg-warn text-warn-ink',
   destructive: 'bg-bad text-bad-ink'
 }
@@ -24,15 +24,11 @@ const allowLabel = computed(() => {
   return '允许执行'
 })
 
-watch(card, () => (remember.value = false))
-
 function allow() {
-  agent.respond(card.value.requestId, true, remember.value)
-  remember.value = false
+  agent.respond(card.value.requestId, true)
 }
 function deny() {
-  agent.respond(card.value.requestId, false, false)
-  remember.value = false
+  agent.respond(card.value.requestId, false)
 }
 </script>
 
@@ -62,10 +58,6 @@ function deny() {
           JSON.stringify(card.args, null, 2)
         }}</pre>
       </details>
-      <label class="flex items-start gap-2 text-xs text-ink-secondary cursor-pointer">
-        <input v-model="remember" type="checkbox" class="mt-0.5" />
-        <span>本会话内同类操作不再确认（范围仅当前任务；破坏性操作始终逐次确认）</span>
-      </label>
     </div>
     <template #footer>
       <button class="btn-secondary" data-autofocus @click="deny">拒绝</button>

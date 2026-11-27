@@ -577,9 +577,13 @@ function install() {
           systemPrompt: null,
           contextPolicy: null,
           projectId: o.projectId || null,
-          permission: ['plan', 'confirm', 'autonomous', 'full'].includes(o.permission)
-            ? o.permission
-            : 'autonomous',
+          // 未指定时取新会话默认 autonomous；显式传入的非法值收敛 confirm（与真实后端同口径）
+          permission:
+            o.permission === undefined || o.permission === null
+              ? 'autonomous'
+              : ['plan', 'confirm', 'autonomous', 'full'].includes(o.permission)
+                ? o.permission
+                : 'confirm',
           origin: 'user',
           parentId: null,
           createdByRun: null,
@@ -944,10 +948,10 @@ function install() {
           conv.title = (draft ? `请处理任务：${draft.slice(0, 16)}` : '新会话').slice(0, 24)
           emit('chat:event', { type: 'conversationRenamed', conversationId, title: conv.title })
         }
-        // 会话级权限记忆：与真实后端一致，运行权限同步回会话
+        // 会话级权限记忆：与真实后端一致，运行权限同步回会话；非法值收敛 confirm
         const mode = ['plan', 'confirm', 'autonomous', 'full'].includes(permission)
           ? permission
-          : 'autonomous'
+          : 'confirm'
         conv.permission = mode
         const run = {
           id: runId,
@@ -1058,7 +1062,7 @@ function install() {
         setTimeout(() => {
           const text =
             mode === 'plan' || mode === 'confirm'
-              ? `任务已完成（mock）：${goal}\n\n1. 读取了项目说明\n2. 执行了网页搜索\n\n当前为${mode === 'plan' ? '计划模式，实际修改前会先展示计划' : '变更前确认模式，实际修改前会请求确认'}。`
+              ? `任务已完成（mock）：${goal}\n\n1. 读取了项目说明\n2. 执行了网页搜索\n\n当前为${mode === 'plan' ? '计划模式（只读分析），会产生副作用的操作会被直接拒绝，需要实际执行时请切换到变更前确认、自主模式或完全访问' : '变更前确认模式，实际修改前会请求确认'}。`
               : `任务已完成（mock）：${goal}\n\n1. 读取了项目说明\n2. 执行了 lint 检查\n\n以上步骤均为浏览器预览模拟，不会真正修改文件。`
           assistant.content = text
           assistant.status = 'done'

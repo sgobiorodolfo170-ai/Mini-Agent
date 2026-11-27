@@ -96,15 +96,14 @@ describe('agent store', () => {
     expect(s.confirms).toEqual([{ requestId: 'q1', tool: 'write_file' }])
   })
 
-  it('respond 移除对应确认请求并提交决定', async () => {
+  it('respond 移除对应确认请求并提交决定（remember 随勾选框移除）', async () => {
     const s = useAgentStore()
     s.pushConfirm({ requestId: 'q1', tool: 'write_file' })
     s.pushConfirm({ requestId: 'q2', tool: 'run_command' })
-    await s.respond('q1', true, 'session')
+    await s.respond('q1', true)
     expect(window.api.agent.respond).toHaveBeenCalledWith({
       requestId: 'q1',
-      allow: true,
-      remember: 'session'
+      allow: true
     })
     expect(s.confirms.map((c) => c.requestId)).toEqual(['q2'])
   })

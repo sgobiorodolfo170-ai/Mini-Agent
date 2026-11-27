@@ -24,7 +24,13 @@ const checkpointPhaseText = {
   model_done: '模型输出后（核对工具台账）'
 }
 
-const riskText = { side_effect: '副作用', destructive: '破坏性', read_only: '只读' }
+const riskText = {
+  readonly: '只读',
+  read_only: '只读',
+  routine: '常规变更',
+  side_effect: '副作用',
+  destructive: '破坏性'
+}
 // 控制模式说明这条 Run 如何从父 Run 派生；验收状态与执行状态分开，避免把
 // 「执行完成」误当成「人工验收通过」。
 const controlModeText = { delegated: '父任务派发', transferred: '移交接手' }

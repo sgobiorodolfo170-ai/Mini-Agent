@@ -108,9 +108,9 @@ export const useAgentStore = defineStore('agent', {
       this.clearConfirms({ runId: id })
       return window.api.agent.stop(id)
     },
-    respond(requestId, allow, remember) {
+    respond(requestId, allow) {
       this.confirms = this.confirms.filter((c) => c.requestId !== requestId)
-      return window.api.agent.respond({ requestId, allow, remember })
+      return window.api.agent.respond({ requestId, allow })
     },
     async decideAcceptance(runId, decision, reason = '') {
       const run = await window.api.agent.acceptanceDecide({ runId, decision, reason })
