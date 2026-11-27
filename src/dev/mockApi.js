@@ -498,6 +498,16 @@ function install() {
       },
       all: () => clone(settings)
     },
+    sandbox: {
+      status: () => ({
+        installed: false,
+        account: 'MiniAgentSandbox',
+        swapDir: 'C:\\ProgramData\\MiniAgentSandbox',
+        lastError: null
+      }),
+      enable: async () => ({ ok: false, error: 'dev mock：命令沙箱安装不可用' }),
+      disable: () => true
+    },
     providers: {
       list: () => clone(providers),
       save: (p) => {

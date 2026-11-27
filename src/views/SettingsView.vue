@@ -43,6 +43,10 @@ const includeKeys = ref(false)
 const browserEnabled = ref(true)
 const browserAllowPrivateNetwork = ref(false)
 const computerEnabled = ref(false)
+const sandboxEnabled = ref(false)
+const sandboxBusy = ref(false)
+const sandboxInstalled = ref(false)
+const sandboxHint = ref('')
 
 async function validateMcpConfiguration(raw) {
   if (!window.api.settings || !window.api.settings.validateMcp) {
@@ -71,6 +75,9 @@ async function syncFromStore() {
   browserEnabled.value = settings.settings.browserEnabled !== false
   browserAllowPrivateNetwork.value = settings.settings.browserAllowPrivateNetwork === true
   computerEnabled.value = settings.settings.computerUseEnabled === true
+  // 命令沙箱（阶段 1）：开关与安装状态分离展示
+  sandboxEnabled.value = settings.settings.agentCommandSandbox === 'on'
+  refreshSandboxStatus()
   // 向量模型 CPU 占用档位：未设置或非法值回退最低档
   kbEmbedCpuLevel.value = ['low', 'mid', 'high'].includes(String(settings.settings.kbEmbedCpuLevel))
     ? String(settings.settings.kbEmbedCpuLevel)
@@ -489,6 +496,60 @@ async function toggleComputerEnabled() {
   } catch (error) {
     computerEnabled.value = !value
     ui.toast('电脑操作开关保存失败：' + String(error.message || error), 'error')
+  }
+}
+
+// ---------- 命令沙箱（阶段 1）：启用 = UAC 提权安装并打开开关；停用仅切开关，不卸载 ----------
+async function refreshSandboxStatus() {
+  if (!window.api.sandbox) {
+    sandboxInstalled.value = false
+    sandboxHint.value = ''
+    return
+  }
+  try {
+    const s = await window.api.sandbox.status()
+    sandboxInstalled.value = !!s.installed
+    sandboxHint.value = s.installed
+      ? `已安装（沙箱账号 ${s.account}，联网默认阻断）`
+      : s.lastError
+        ? `未安装：上次安装失败——${s.lastError}`
+        : '未安装：点击启用并在系统弹窗中确认管理员授权后，自动创建沙箱账号与防火墙规则'
+  } catch {
+    sandboxInstalled.value = false
+    sandboxHint.value = ''
+  }
+}
+
+async function toggleSandbox() {
+  if (sandboxBusy.value) return
+  const value = !sandboxEnabled.value
+  if (value) {
+    sandboxBusy.value = true
+    try {
+      const r = await window.api.sandbox.enable()
+      if (!r || !r.ok) {
+        sandboxEnabled.value = false
+        ui.toast('命令沙箱启用失败：' + String((r && r.error) || '未知错误'), 'error')
+      } else {
+        sandboxEnabled.value = true
+        ui.toast('命令沙箱已启用：命令在低权限账号下执行，联网与目录外写入被系统阻断', 'success')
+      }
+    } catch (error) {
+      sandboxEnabled.value = false
+      ui.toast('命令沙箱启用失败：' + String((error && error.message) || error), 'error')
+    } finally {
+      sandboxBusy.value = false
+      refreshSandboxStatus()
+    }
+  } else {
+    sandboxEnabled.value = false
+    try {
+      await window.api.sandbox.disable()
+      ui.toast('命令沙箱已停用（账号与防火墙规则保留，重新启用无需再次安装）', 'success')
+    } catch (error) {
+      sandboxEnabled.value = true
+      ui.toast('命令沙箱停用失败：' + String((error && error.message) || error), 'error')
+    }
   }
 }
 
@@ -1334,6 +1395,31 @@ async function openLogFolder() {
               >
                 <strong>命令特权提示：</strong>run_command 不受文件目录 guard 限制，不属于文件沙箱；
                 它以当前 Windows 用户权限在工作目录执行，仍需逐次确认，可访问授权目录之外的文件。
+                启用下方「命令沙箱」后，命令改在低权限沙箱账号下执行，联网与目录外写入由系统强制阻断。
+              </div>
+              <div
+                class="max-w-2xl rounded-lg border border-line-subtle bg-panel p-3"
+                data-testid="agent-command-sandbox"
+              >
+                <div class="flex items-center justify-between gap-3">
+                  <div>
+                    <span class="field-label">命令沙箱（Windows 专用账号）</span>
+                    <p class="field-help mt-1">
+                      默认关闭。启用时创建本地低权限账号 MiniAgentSandbox，并按账号添加防火墙规则阻断联网（需管理员确认一次，停用不卸载账号）；
+                      启用后 run_command 在授权目录内以沙箱账号执行：目录外写入被拒、联网被阻断、.git 保持只读。沙箱不可用时按失败安全回退为逐次确认，绝不静默放行。
+                    </p>
+                  </div>
+                  <button
+                    class="btn-compact shrink-0"
+                    data-testid="sandbox-toggle"
+                    :aria-pressed="sandboxEnabled"
+                    :disabled="sandboxBusy"
+                    @click="toggleSandbox"
+                  >
+                    {{ sandboxBusy ? '处理中…' : sandboxEnabled ? '已启用' : sandboxInstalled ? '启用' : '启用（需管理员）' }}
+                  </button>
+                </div>
+                <p v-if="sandboxHint" class="field-help mt-2" data-testid="sandbox-hint">{{ sandboxHint }}</p>
               </div>
               <div class="max-w-md">
                 <label class="block">

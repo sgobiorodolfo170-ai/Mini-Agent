@@ -515,4 +515,23 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
       delete process.env.MINIAGENT_SANDBOX_TEST_MARKER
     }
   }, 20000)
+
+  it('命令沙箱启用但未安装（fail closed）：完全访问的普通命令也升 destructive 弹卡，拒绝后不执行', async () => {
+    repos.setSetting(db, 'agentCommandSandbox', 'on')
+    const cid = seedConversation('full')
+    scripted(
+      response({ tool_calls: [tool('run_command', { command: 'Write-Output ok' })] }),
+      response({ content: '已放弃。' })
+    )
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '跑命令', permission: 'full' })
+    await waitPending('run_command')
+    // 沙箱期望开启但不可用：普通命令（Write-Output）不弹免确认直跑，而是升档弹卡
+    expect(pendingApproval().risk_level).toBe('destructive')
+    expect(approve(false)).toBe(true)
+    await waitDone(run.runId)
+    // 拒绝 ⇒ 命令从未执行（无台账行）；决定记录在审批表
+    expect(callsOf(run.runId, 'run_command')).toEqual([])
+    const decided = db.prepare('SELECT status, decided_by FROM agent_approvals').get()
+    expect(decided).toMatchObject({ status: 'rejected', decided_by: 'desktop' })
+  }, 20000)
 })

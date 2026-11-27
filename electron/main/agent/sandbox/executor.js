@@ -1,0 +1,210 @@
+// 命令沙箱 · 阶段 1：执行器（docs/项目沙箱机制引入方案-2026-11-28.md §3.1/§3.5）。
+// run_command 在「命令沙箱」启用时改走本执行器：helper（sandbox-helper.exe）以
+// CreateProcessWithLogonW 在沙箱账号下启动 powershell.exe；输出经交换目录文件回传。
+//
+// fail closed（引入方案 §3.5）：沙箱不可用（未安装/组件缺失/目录授权失败/helper
+// 崩溃）一律返回失败、绝不回退到以当前用户权限直接执行；决定层的权限升级
+// （agent/index.js decide）另把这种状态下的 run_command 升到 destructive 档，
+// 完全访问也不会静默自动放行。
+const fs = require('fs')
+const path = require('path')
+const cp = require('child_process')
+const { sanitizeChildEnv } = require('./env')
+const { processRegistry } = require('../../lifecycle')
+const {
+  SANDBOX_ACCOUNT,
+  SWAP_DIR,
+  sandboxDir,
+  helperPath,
+  passwordFile,
+  ensuredDirsFile,
+  isReady
+} = require('./paths')
+
+// 已授权目录缓存（内存 + userData/sandbox/ensured-dirs.json 持久化）。
+// 值为目录创建时间（birthtimeMs）：目录被删重建后创建时间变化，缓存视为过期，
+// 重新执行 icacls —— 否则重建后的新目录拿不到 grant/deny，.git 写保护会静默缺失
+// （非系统盘上 Authenticated Users 继承 Modify，写入会继续走继承权限）。
+let ensuredDirs = null
+
+function loadEnsuredDirs() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(ensuredDirsFile(), 'utf8'))
+    const map = new Map()
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [k, v] of Object.entries(raw)) map.set(String(k).toLowerCase(), Number(v))
+    }
+    return map
+  } catch {
+    return new Map()
+  }
+}
+
+function persistEnsuredDirs() {
+  try {
+    fs.mkdirSync(sandboxDir(), { recursive: true })
+    fs.writeFileSync(ensuredDirsFile(), JSON.stringify(Object.fromEntries(ensuredDirs)), 'utf8')
+  } catch {
+    // 持久化失败只影响下次启动重复做一次 icacls，不影响正确性
+  }
+}
+
+function runCapture(exe, args) {
+  try {
+    const r = cp.spawnSync(exe, args, { windowsHide: true, encoding: 'utf8', timeout: 30000 })
+    return r.status === 0
+  } catch {
+    return false
+  }
+}
+
+// 为授权目录配置沙箱账号 ACL：目录属主是应用用户（持 WRITE_DAC），无需提权。
+// .git 显式 deny 写/删（覆盖从目录根继承的 Modify），保持递归只读（引入方案 §3.4）。
+// 注意 deny 必须用具体权限位而非泛型 (W,D)：泛型 W 隐含 SYNCHRONIZE 位，而同步打开
+// 文件必请求该位，deny ACE 命中请求掩码任一位即整体拒绝 → 连读都会被挡（真机验证发现）。
+const DENY_DIR = '(OI)(CI)(WD,AD,WEA,WA,DC,DE)'
+const DENY_FILE = '(WD,AD,WEA,WA,DE)'
+function ensureDirAcl(dir) {
+  if (!dir || !fs.existsSync(dir)) return false
+  if (ensuredDirs === null) ensuredDirs = loadEnsuredDirs()
+  const key = String(dir).toLowerCase()
+  let birth = 0
+  try {
+    birth = fs.statSync(dir).birthtimeMs
+  } catch {
+    return false
+  }
+  if (ensuredDirs.get(key) === birth) return true
+  if (!runCapture('icacls.exe', [dir, '/grant', `${SANDBOX_ACCOUNT}:(OI)(CI)M`])) return false
+  const gitPath = path.join(dir, '.git')
+  if (fs.existsSync(gitPath)) {
+    const denyArgs = fs.statSync(gitPath).isDirectory()
+      ? [gitPath, '/deny', `${SANDBOX_ACCOUNT}:${DENY_DIR}`]
+      : [gitPath, '/deny', `${SANDBOX_ACCOUNT}:${DENY_FILE}`]
+    // deny 失败不阻断：写保护缺失按已知边界记录在案，不放大读
+    runCapture('icacls.exe', denyArgs)
+  }
+  ensuredDirs.set(key, birth)
+  persistEnsuredDirs()
+  return true
+}
+
+function failClosed(message) {
+  return {
+    ok: false,
+    output: `命令沙箱（失败安全，未执行）: ${message}`,
+    sandboxed: false,
+    failClosed: true
+  }
+}
+
+// 解析 helper 的 stdout 协议（导出以便单测）：
+//   OK <exitCode> <timedOut:0|1> <outputBase64>
+//   ERR <message>
+function parseHelperLine(stdout) {
+  const lines = String(stdout || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const line = lines.length ? lines[lines.length - 1] : ''
+  if (line.startsWith('ERR ')) return { ok: false, error: line.slice(4) }
+  if (!line.startsWith('OK ')) return { ok: false, error: 'helper 无有效输出' }
+  const parts = line.slice(3).split(' ')
+  const exitCode = parseInt(parts[0], 10)
+  const timedOut = parts[1] === '1'
+  const b64 = parts.slice(2).join(' ')
+  let output = ''
+  try {
+    output = Buffer.from(b64, 'base64').toString('utf8')
+  } catch {
+    output = ''
+  }
+  return { ok: true, exitCode: Number.isFinite(exitCode) ? exitCode : -1, timedOut, output }
+}
+
+// 沙箱账号 profile 相关变量由 helper 生成（指向沙箱账号自身目录）；
+// 白名单透传时剔除真实用户的 profile 变量，避免指向沙箱账号不可读的路径。
+const PROFILE_VARS = new Set([
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'TEMP',
+  'TMP',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'PSMODULEPATH'
+])
+
+function run({ command, cwd, timeoutMs = 60000 }) {
+  return new Promise((resolve) => {
+    if (!isReady()) {
+      return resolve(failClosed('沙箱未就绪（未安装或组件缺失，设置 → 智能任务 → 命令沙箱）'))
+    }
+    if (!ensureDirAcl(cwd)) {
+      return resolve(failClosed('授权目录沙箱 ACL 配置失败（目录非当前用户属主或不可写）'))
+    }
+    const outPath = path.join(
+      SWAP_DIR,
+      `out-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.txt`
+    )
+    const envArgs = []
+    for (const [name, value] of Object.entries(sanitizeChildEnv())) {
+      if (PROFILE_VARS.has(name.toUpperCase())) continue
+      envArgs.push('--env', `${name}=${value}`)
+    }
+    const encoded = Buffer.from(String(command), 'utf8').toString('base64')
+    const child = cp.execFile(
+      helperPath(),
+      [
+        '--account',
+        SANDBOX_ACCOUNT,
+        '--pwfile',
+        passwordFile(),
+        '--cwd',
+        cwd || SWAP_DIR,
+        '--out',
+        outPath,
+        '--timeout',
+        String(timeoutMs),
+        '--cmd',
+        encoded,
+        ...envArgs
+      ],
+      {
+        timeout: timeoutMs + 20000,
+        maxBuffer: 2 * 1024 * 1024,
+        windowsHide: true,
+        encoding: 'utf8'
+      },
+      (err, stdout) => {
+        const parsed = parseHelperLine(stdout)
+        if (!parsed.ok) {
+          const detail = parsed.error + (err && !err.killed ? `（${String(err.message).slice(0, 120)}）` : '')
+          return resolve(failClosed(`helper 执行失败: ${String(detail).slice(0, 300)}`))
+        }
+        if (parsed.timedOut) {
+          const note = `命令超时被终止(${Math.round(timeoutMs / 1000)}s)`
+          return resolve({
+            ok: false,
+            output: parsed.output ? `${note}\n${parsed.output}` : note,
+            sandboxed: true
+          })
+        }
+        resolve({ ok: parsed.exitCode === 0, output: parsed.output || '(无输出)', sandboxed: true })
+      }
+    )
+    processRegistry.track(child)
+  })
+}
+
+// 测试注入口：重置目录缓存
+function resetDirCache() {
+  ensuredDirs = null
+  try {
+    fs.rmSync(ensuredDirsFile(), { force: true })
+  } catch {
+    // 文件不存在即可
+  }
+}
+
+module.exports = { run, isReady, ensureDirAcl, parseHelperLine, resetDirCache }

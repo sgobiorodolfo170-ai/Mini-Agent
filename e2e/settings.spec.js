@@ -131,6 +131,13 @@ describe('设置页「智能任务」目录', () => {
     expect(await win.getByText(/run_command 不受文件目录 guard 限制/).count()).toBe(1)
     expect(await win.getByText(/不属于文件沙箱/).count()).toBeGreaterThan(0)
     expect(await win.getByText(/仍需逐次确认/).count()).toBeGreaterThan(0)
+
+    // 命令沙箱（阶段 1）：默认关闭 + 未安装状态展示
+    await win.getByTestId('agent-command-sandbox').waitFor()
+    expect(await win.getByText(/默认关闭/).count()).toBeGreaterThan(0)
+    await win.getByTestId('sandbox-hint').waitFor()
+    expect(await win.getByTestId('sandbox-hint').textContent()).toContain('未安装')
+    expect(await win.getByTestId('sandbox-toggle').textContent()).toContain('启用')
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   })
 

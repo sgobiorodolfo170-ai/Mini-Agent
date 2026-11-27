@@ -17,6 +17,8 @@ asarUnpack:
 extraResources:
   - from: native/computer-uia/bin/Release/net10.0-windows/win-x64/publish
     to: computer-uia
+  - from: electron/main/agent/sandbox/helper.cs
+    to: sandbox-helper
 electronDownload:
   mirror: https://npmmirror.com/mirrors/electron/
 win:

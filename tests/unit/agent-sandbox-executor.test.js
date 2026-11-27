@@ -1,0 +1,120 @@
+// 命令沙箱 · 阶段 1：执行器纯函数与 fail closed 用例（引入方案 §3.5）。
+// 沙箱真实执行（CreateProcessWithLogonW/防火墙/ACL）不做自动化——属真机验证（引入方案 §五）。
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import fs from 'node:fs'
+import path from 'node:path'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+
+const require = createRequire(import.meta.url)
+const electronPath = require.resolve('electron')
+require('electron')
+let originalElectron
+const cp = require('node:child_process')
+
+beforeEach(() => {
+  originalElectron = require.cache[electronPath].exports
+  require.cache[electronPath].exports = {
+    app: { getPath: () => tmpdir(), getAppPath: () => tmpdir(), isPackaged: false }
+  }
+})
+
+afterEach(() => {
+  require.cache[electronPath].exports = originalElectron
+  vi.restoreAllMocks()
+})
+
+const { parseHelperLine, run, isReady, ensureDirAcl, resetDirCache } = require(
+  '../../electron/main/agent/sandbox/executor'
+)
+
+describe('parseHelperLine（helper stdout 协议）', () => {
+  it('OK 行：退出码/超时位/输出 base64', () => {
+    const b64 = Buffer.from('hello 沙箱', 'utf8').toString('base64')
+    expect(parseHelperLine(`OK 0 0 ${b64}`)).toEqual({
+      ok: true,
+      exitCode: 0,
+      timedOut: false,
+      output: 'hello 沙箱'
+    })
+    expect(parseHelperLine(`OK 5 1 ${b64}`)).toMatchObject({ ok: true, exitCode: 5, timedOut: true })
+    expect(parseHelperLine(`OK 5 1 `)).toMatchObject({ ok: true, exitCode: 5, timedOut: true, output: '' })
+  })
+  it('取最后一行非空输出（容忍杂散行）', () => {
+    expect(parseHelperLine('loading...\r\nOK 0 0 dGVzdA==')).toMatchObject({ exitCode: 0 })
+  })
+  it('ERR 行与无输出行返回失败', () => {
+    expect(parseHelperLine('ERR Logon failure')).toEqual({ ok: false, error: 'Logon failure' })
+    expect(parseHelperLine('')).toEqual({ ok: false, error: 'helper 无有效输出' })
+    expect(parseHelperLine(null)).toEqual({ ok: false, error: 'helper 无有效输出' })
+  })
+})
+
+describe('fail closed（沙箱不可用绝不回退普通执行）', () => {
+  it('未安装：run 返回失败安全结果，不执行任何命令', async () => {
+    resetDirCache()
+    expect(isReady()).toBe(false)
+    const r = await run({ command: 'Write-Output ok', cwd: tmpdir(), timeoutMs: 5000 })
+    expect(r).toMatchObject({ ok: false, sandboxed: false, failClosed: true })
+    expect(r.output).toContain('命令沙箱')
+    expect(r.output).toContain('未执行')
+  })
+})
+
+describe('ensureDirAcl（授权目录运行时 ACL）', () => {
+  let dir
+  beforeEach(() => {
+    resetDirCache()
+    dir = fs.mkdtempSync(path.join(tmpdir(), 'miniagent-sandbox-acl-'))
+  })
+  afterEach(() => {
+    resetDirCache()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('授予沙箱账号 Modify；含 .git 的目录追加递归只读 deny', () => {
+    const gitDir = path.join(dir, '.git')
+    fs.mkdirSync(gitDir)
+    const spy = vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    expect(ensureDirAcl(dir)).toBe(true)
+    const calls = spy.mock.calls.map((c) => c[1])
+    expect(calls[0]).toEqual([dir, '/grant', 'MiniAgentSandbox:(OI)(CI)M'])
+    expect(calls[1]).toEqual([gitDir, '/deny', 'MiniAgentSandbox:(OI)(CI)(WD,AD,WEA,WA,DC,DE)'])
+    // 幂等：已授权目录不再重复调用 icacls
+    expect(ensureDirAcl(dir)).toBe(true)
+    expect(spy).toHaveBeenCalledTimes(2)
+  })
+
+  it('目录删除重建后缓存过期，重新执行 icacls（按创建时间检测）', () => {
+    const spy = vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    expect(ensureDirAcl(dir)).toBe(true)
+    const firstRunCalls = spy.mock.calls.length
+    // 同一路径删除重建：创建时间变化 → 缓存过期 → 重新授权（否则新目录拿不到 grant/deny）
+    const real = fs.statSync(dir)
+    const statSpy = vi.spyOn(fs, 'statSync').mockReturnValue({ ...real, birthtimeMs: real.birthtimeMs + 1 })
+    expect(ensureDirAcl(dir)).toBe(true)
+    expect(spy.mock.calls.length).toBeGreaterThan(firstRunCalls)
+    // 新创建时间已入缓存：再次调用不再重复 icacls
+    expect(ensureDirAcl(dir)).toBe(true)
+    expect(spy.mock.calls.length).toBe(firstRunCalls + 1)
+    statSpy.mockRestore()
+  })
+
+  it('.git 为 worktree 指针文件时按文件 deny', () => {
+    const gitFile = path.join(dir, '.git')
+    fs.writeFileSync(gitFile, 'gitdir: ../.git/worktrees/x', 'utf8')
+    const spy = vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    expect(ensureDirAcl(dir)).toBe(true)
+    expect(spy.mock.calls[1][1]).toEqual([gitFile, '/deny', 'MiniAgentSandbox:(WD,AD,WEA,WA,DE)'])
+  })
+
+  it('icacls 失败返回 false（fail closed 方向）', () => {
+    const spy = vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 5 })
+    expect(ensureDirAcl(dir)).toBe(false)
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('目录不存在返回 false', () => {
+    expect(ensureDirAcl(path.join(dir, 'missing'))).toBe(false)
+  })
+})

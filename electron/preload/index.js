@@ -25,6 +25,11 @@ function buildMain() {
       all: () => inv('settings:all'),
       validateMcp: (raw) => inv('settings:validateMcp', raw)
     },
+    sandbox: {
+      status: () => inv('sandbox:status'),
+      enable: () => inv('sandbox:enable'),
+      disable: () => inv('sandbox:disable')
+    },
     providers: {
       list: () => inv('providers:list'),
       save: (p) => inv('providers:save', p),

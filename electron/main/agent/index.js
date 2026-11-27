@@ -34,6 +34,7 @@ const { decryptSecret } = require('../../store/keys')
 const { broadcast } = require('../notify')
 const { defineTools } = require('./tools')
 const { escalateRisk, redactToolArgs } = require('./guard')
+const sandboxExecutor = require('./sandbox/executor')
 const { runAgentLoop } = require('./loop')
 const { readMemoryFile } = require('./memory')
 const { parseMcpServersDetailed } = require('./mcp-client')
@@ -1397,7 +1398,9 @@ async function doAgentRun({
     sessionPermission: state.permission,
     sessionCluster: state.cluster,
     cluster: state.cluster,
-    mandate: state.mandate
+    mandate: state.mandate,
+    // 命令沙箱（阶段 1）：'on' 时 run_command 走沙箱账号执行
+    commandSandbox: settings.agentCommandSandbox === 'on' ? 'on' : 'off'
   }
   // 会话管理：子会话继承本运行的权限等级，不擅自提权。
   // 参数透传与目标会话归属校验集中在 session-bridge，便于单测覆盖。
@@ -1669,7 +1672,17 @@ async function doAgentRun({
     return r
   }
   const decide = async ({ name, args, riskLevel }) => {
-    const risk = escalateRisk(name, args, riskLevel, ctx.authorizedDirs)
+    let risk = escalateRisk(name, args, riskLevel, ctx.authorizedDirs)
+    // 阶段 1 fail closed：命令沙箱已启用但不可用时，run_command 一律升到 destructive
+    //（逐次确认）——绝不在「期望沙箱」的状态下静默以当前用户权限自动放行（引入方案 §3.5）。
+    if (
+      ctx.commandSandbox === 'on' &&
+      name === 'run_command' &&
+      risk !== 'destructive' &&
+      !sandboxExecutor.isReady()
+    ) {
+      risk = 'destructive'
+    }
     const safeArgs = redactToolArgs(name, args)
     if (name === 'run_plan_confirm') {
       const plan = planService.getPlan(db, args.planId)

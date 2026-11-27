@@ -97,6 +97,42 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     fs.rmSync(mock.state.agentFile, { force: true })
   })
 
+  it('命令沙箱开启但未安装（fail closed）：普通命令也升档弹卡，批准后以失败安全收场不直跑', async () => {
+    const { win, mock, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+
+    const workspaceDir = path.join(process.cwd(), 'workspace')
+    mock.state.agentFile = path.join(workspaceDir, 'sandbox-fc-out.txt')
+    mock.state.agentCommand = true
+    // 打开命令沙箱开关（e2e 环境从未安装沙箱 → isReady=false → decide 层 fail closed）
+    await win.evaluate(() => window.api.settings.set('agentCommandSandbox', 'on'))
+
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('new-conv').click()
+    await win.getByTestId('agent-toggle').click()
+    await win.getByRole('menuitemradio', { name: /完全访问/ }).click()
+    await win.getByTestId('chat-input').fill('把结果写入文件')
+    await win.keyboard.press('Enter')
+
+    // 关键差异：普通命令（Write-Output）不再免确认直跑，而是升档弹卡
+    await win.getByText('Agent 请求确认').waitFor({ timeout: 45000 })
+    await win.getByRole('dialog').getByText('run_command').first().waitFor({ timeout: 10000 })
+    await win.getByRole('dialog').getByRole('button', { name: '允许执行' }).click()
+
+    // 批准后命令进沙箱执行器：未安装 → 失败安全（拒绝执行并回传错误），任务照常收尾
+    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+    expect(fs.readFileSync(mock.state.agentFile, 'utf8')).toBe('E2E写入内容')
+
+    // 审计：run_command 决定来自 desktop；执行结果是失败安全文案（未以普通权限执行）
+    await win.getByTestId('nav-agent').click()
+    await win.getByTestId('agent-run').click()
+    await win.getByText('确认方式：desktop').first().waitFor({ timeout: 15000 })
+    await win.getByText(/命令沙箱（失败安全/).first().waitFor({ timeout: 15000 })
+
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+    fs.rmSync(mock.state.agentFile, { force: true })
+  })
+
   it('计划模式：写入直接拒绝、不弹确认卡并落审计', async () => {
     const { win, mock, consoleErrors } = ctx
     await setupProviderAndKey(win, mock.url, 'sk-good')

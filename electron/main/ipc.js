@@ -7,6 +7,7 @@ const { encryptSecret, decryptSecret } = require('../store/keys')
 const gateway = require('./gateway/index')
 const agent = require('./agent/index')
 const rag = require('./rag/index')
+const sandboxSetup = require('./agent/sandbox/setup')
 const localModels = require('./rag/local-models')
 const faissIndex = require('./rag/faiss-index')
 const { getScheduler } = require('./probe-scheduler')
@@ -218,6 +219,19 @@ function registerIpc(ctx) {
   })
   // 只读校验：不启动 MCP 进程，也不返回可能含密钥的服务器配置。
   h('settings:validateMcp', (raw) => validateMcpConfig(raw))
+
+  // 命令沙箱（阶段 1）：状态查询 / 启用（UAC 提权安装，用户在系统弹窗确认）/ 停用。
+  // 停用仅切开关，不卸载账号与防火墙规则（引入方案 §3.4）。远程端不暴露（D7，阶段 2 只读展示）。
+  h('sandbox:status', () => sandboxSetup.status())
+  h('sandbox:enable', async () => {
+    const r = await sandboxSetup.enable()
+    if (r.ok) repos.setSetting(dbm.get(), 'agentCommandSandbox', 'on')
+    return r
+  })
+  h('sandbox:disable', () => {
+    repos.setSetting(dbm.get(), 'agentCommandSandbox', 'off')
+    return true
+  })
 
   // providers & keys
   h('providers:list', () => {

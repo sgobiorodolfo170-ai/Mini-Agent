@@ -9,6 +9,7 @@ const { upsertMemoryFile } = require('./memory')
 const { processRegistry } = require('../lifecycle')
 const { filterTools } = require('./cluster-policy')
 const { sanitizeChildEnv } = require('./sandbox/env')
+const sandboxExecutor = require('./sandbox/executor')
 
 function htmlToText(html) {
   return String(html)
@@ -153,9 +154,11 @@ function defineTools(ctx) {
       },
       handler: async ({ command }) => {
         // 阶段 0：子进程环境白名单（sandbox/env.js），不继承完整环境防泄密。
-        const r = await runPowerShell(command, ctx.workingDir, 60000, {
-          env: sanitizeChildEnv()
-        })
+        // 阶段 1：命令沙箱启用时改走沙箱账号执行（fail closed：不可用即拒绝，不回退普通执行）。
+        const r =
+          ctx.commandSandbox === 'on'
+            ? await sandboxExecutor.run({ command, cwd: ctx.workingDir, timeoutMs: 60000 })
+            : await runPowerShell(command, ctx.workingDir, 60000, { env: sanitizeChildEnv() })
         return String(r.output).slice(0, 20000)
       }
     },
