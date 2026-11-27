@@ -4,11 +4,16 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const require = createRequire(import.meta.url)
+const electronPath = require.resolve('electron')
+require('electron')
+const cp = require('node:child_process')
 const { SETUP_SCRIPT } = require('../../electron/main/agent/sandbox/setup-script')
-const { buildElevatedArguments, readJsonStripBom } = require('../../electron/main/agent/sandbox/setup')
+const { buildElevatedArguments, readJsonStripBom, enable } = require(
+  '../../electron/main/agent/sandbox/setup'
+)
 
 describe('SETUP_SCRIPT（提权安装脚本）', () => {
   it('覆盖账号/组/防火墙/csc/DPAPI/交换目录全部安装步骤', () => {
@@ -72,5 +77,49 @@ describe('readJsonStripBom（结果文件解析）', () => {
     const file = path.join(dir, 'bad.json')
     fs.writeFileSync(file, 'not-json', 'utf8')
     expect(readJsonStripBom(file)).toBeNull()
+  })
+})
+
+describe('enable() 错误路径（清单第 7 条：失败回传不阻断不抛出）', () => {
+  let originalElectron
+  beforeEach(() => {
+    originalElectron = require.cache[electronPath].exports
+    require.cache[electronPath].exports = {
+      app: { getPath: () => tmpdir(), getAppPath: () => tmpdir(), isPackaged: false }
+    }
+    try {
+      fs.rmSync(path.join(tmpdir(), 'sandbox', 'setup-result.json'), { force: true })
+    } catch {
+      // 文件不存在即可
+    }
+  })
+  afterEach(() => {
+    require.cache[electronPath].exports = originalElectron
+    vi.restoreAllMocks()
+  })
+
+  it('启动器失败（用户取消 UAC/权限拒绝）→ ok:false + 取消文案，不抛出', async () => {
+    vi.spyOn(cp, 'execFile').mockImplementation((_f, _a, _o, cb) => {
+      queueMicrotask(() => cb(new Error('The operation was canceled by the user'), ''))
+      return { once: () => {}, on: () => {}, kill: () => {}, killed: false }
+    })
+    const r = await enable()
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('取消了管理员授权')
+  })
+
+  it('安装脚本报告错误（setup-result.json ok:false）→ 错误原文回传', async () => {
+    vi.spyOn(cp, 'execFile').mockImplementation((_f, _a, _o, cb) => {
+      queueMicrotask(() => cb(null, '0'))
+      return { once: () => {}, on: () => {}, kill: () => {}, killed: false }
+    })
+    const sandboxDir = path.join(tmpdir(), 'sandbox')
+    fs.mkdirSync(sandboxDir, { recursive: true })
+    const resultFile = path.join(sandboxDir, 'setup-result.json')
+    fs.writeFileSync(resultFile, '{"ok":false,"error":"csc compile failed"}', 'utf8')
+    const r = await enable()
+    expect(r.ok).toBe(false)
+    expect(r.error).toBe('csc compile failed')
+    fs.rmSync(path.join(tmpdir(), 'sandbox', 'setup-result.json'), { force: true })
   })
 })

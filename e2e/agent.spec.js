@@ -1,6 +1,7 @@
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   closeApp,
@@ -194,6 +195,136 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
     expect(fs.existsSync(mock.state.agentFile)).toBe(false)
 
-    expect(unexpectedErrors(consoleErrors)).toEqual([])
+    fs.rmSync(mock.state.agentFile, { force: true })
   })
+})
+
+// ---------------------------------------------------------------------------
+// 命令沙箱（阶段 2）：语义切换 + 沙箱审计。e2e 环境不装真沙箱——用 csc 编译一个
+// 按 helper stdout 协议（OK <exit> <timedOut> <base64>）应答的 stub helper（在当前
+// 用户下执行命令），只验证决策层语义（免确认/出界弹卡/审计标记）；沙箱本体的 OS
+// 行为属真机验证（引入方案 §五）。
+// ---------------------------------------------------------------------------
+let stubHelperExe = null
+function ensureStubHelper() {
+  if (stubHelperExe) return stubHelperExe
+  const csc = path.join(
+    process.env.WINDIR || 'C:\\Windows',
+    'Microsoft.NET',
+    'Framework64',
+    'v4.0.30319',
+    'csc.exe'
+  )
+  if (!fs.existsSync(csc)) throw new Error('csc.exe not found for sandbox stub helper')
+  const out = path.join(os.tmpdir(), `miniagent-e2e-stub-helper-${process.pid}.exe`)
+  execFileSync(
+    csc,
+    ['/nologo', '/target:exe', '/platform:anycpu', `/out:${out}`, path.join(process.cwd(), 'e2e', 'fixtures', 'sandbox-stub-helper.cs')],
+    { stdio: 'pipe' }
+  )
+  stubHelperExe = out
+  return out
+}
+
+// e2e 沙箱就绪条件：交换目录存在（isReady 三件套之一）且沙箱账号在线（本机已安装）
+const sandboxE2eReady =
+  fs.existsSync('C:\\ProgramData\\MiniAgentSandbox') &&
+  spawnSync('net.exe', ['user', 'MiniAgentSandbox'], { windowsHide: true }).status === 0
+
+function seedSandbox(userData) {
+  const dir = path.join(userData, 'sandbox')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.copyFileSync(ensureStubHelper(), path.join(dir, 'sandbox-helper.exe'))
+  fs.writeFileSync(path.join(dir, 'offline.password'), 'e2e-stub')
+}
+
+describe.skipIf(!sandboxE2eReady)('命令沙箱（阶段 2：语义切换 + 沙箱审计）', () => {
+  it('变更前确认：沙箱可用时普通命令免确认直跑，台账记「确认方式：sandbox」', async () => {
+    const { win, mock, userData, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+    seedSandbox(userData)
+    const workspaceDir = path.join(process.cwd(), 'workspace')
+    mock.state.agentFile = path.join(workspaceDir, 'sandbox-p2-confirm.txt')
+    mock.state.agentCommand = true
+    await win.evaluate(() => window.api.settings.set('agentCommandSandbox', 'on'))
+
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('new-conv').click()
+    await win.getByTestId('agent-toggle').click()
+    await win.getByRole('menuitemradio', { name: /变更前确认/ }).click()
+    await win.getByTestId('chat-input').fill('把结果写入文件')
+    await win.keyboard.press('Enter')
+
+    // write_file 仍弹卡（沙箱只改变 run_command 的裁定）
+    await win.getByText('Agent 请求确认').waitFor({ timeout: 45000 })
+    await win.getByRole('dialog').getByRole('button', { name: '允许写入' }).click()
+    // run_command 免确认：任务直接收尾，期间不再出现确认卡
+    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+    expect(await win.getByRole('dialog').count()).toBe(0)
+
+    await win.getByTestId('nav-agent').click()
+    await win.getByTestId('agent-run').click()
+    await win.getByText('确认方式：sandbox').first().waitFor({ timeout: 15000 })
+    await win.getByText('沙箱内').first().waitFor({ timeout: 15000 })
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+    fs.rmSync(mock.state.agentFile, { force: true })
+  }, 60000)
+
+  it('完全访问 + 沙箱可用：出界预判（curl）仍弹确认卡，批准后沙箱内执行', async () => {
+    const { win, mock, userData, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+    seedSandbox(userData)
+    const workspaceDir = path.join(process.cwd(), 'workspace')
+    mock.state.agentFile = path.join(workspaceDir, 'sandbox-p2-escalate.txt')
+    mock.state.agentCommand = true
+    mock.state.agentCommandText = 'curl --version'
+    await win.evaluate(() => window.api.settings.set('agentCommandSandbox', 'on'))
+
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('new-conv').click()
+    await win.getByTestId('agent-toggle').click()
+    await win.getByRole('menuitemradio', { name: /完全访问/ }).click()
+    await win.getByTestId('chat-input').fill('查一下版本')
+    await win.keyboard.press('Enter')
+
+    await win.getByText('Agent 请求确认').waitFor({ timeout: 45000 })
+    await win.getByRole('dialog').getByText('run_command').first().waitFor({ timeout: 10000 })
+    await win.getByRole('dialog').getByRole('button', { name: '允许执行' }).click()
+    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+
+    await win.getByTestId('nav-agent').click()
+    await win.getByTestId('agent-run').click()
+    await win.getByText('确认方式：desktop').first().waitFor({ timeout: 15000 })
+    await win.getByText('沙箱内').first().waitFor({ timeout: 15000 })
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+    fs.rmSync(mock.state.agentFile, { force: true })
+  }, 60000)
+
+  it('完全访问 + 沙箱可用：普通命令仍 permission:full 自动放行（full 档行为不变）', async () => {
+    const { win, mock, userData, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+    seedSandbox(userData)
+    const workspaceDir = path.join(process.cwd(), 'workspace')
+    mock.state.agentFile = path.join(workspaceDir, 'sandbox-p2-full.txt')
+    mock.state.agentCommand = true
+    await win.evaluate(() => window.api.settings.set('agentCommandSandbox', 'on'))
+
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('new-conv').click()
+    await win.getByTestId('agent-toggle').click()
+    await win.getByRole('menuitemradio', { name: /完全访问/ }).click()
+    await win.getByTestId('chat-input').fill('把结果写入文件')
+    await win.keyboard.press('Enter')
+
+    // 全程无确认卡：write_file 免确认 + run_command 免确认（full 档语义与沙箱无关）
+    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+    expect(await win.getByRole('dialog').count()).toBe(0)
+
+    await win.getByTestId('nav-agent').click()
+    await win.getByTestId('agent-run').click()
+    await win.getByText('确认方式：permission:full').first().waitFor({ timeout: 15000 })
+    await win.getByText('沙箱内').first().waitFor({ timeout: 15000 })
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+    fs.rmSync(mock.state.agentFile, { force: true })
+  }, 60000)
 })

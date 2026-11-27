@@ -675,7 +675,9 @@ export function createMockServer() {
                           type: 'function',
                           function: {
                             name: 'run_command',
-                            arguments: JSON.stringify({ command: 'Write-Output e2e-ok' })
+                            arguments: JSON.stringify({
+                              command: state.agentCommandText || 'Write-Output e2e-ok'
+                            })
                           }
                         }
                       ]

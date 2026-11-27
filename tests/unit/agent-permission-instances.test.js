@@ -17,6 +17,9 @@ const repos = require('../../electron/store/repos')
 const { defineTools } = require('../../electron/main/agent/tools')
 const permission = require('../../electron/main/agent/permission')
 const guard = require('../../electron/main/agent/guard')
+const cp = require('node:child_process')
+const { resetUsability } = require('../../electron/main/agent/sandbox/executor')
+const sandboxPaths = require('../../electron/main/agent/sandbox/paths')
 
 const MODES = ['plan', 'confirm', 'autonomous', 'full']
 const DESTRUCTIVE_CMD = 'Remove-Item -Recurse -Force C:\\data'
@@ -533,5 +536,104 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
     expect(callsOf(run.runId, 'run_command')).toEqual([])
     const decided = db.prepare('SELECT status, decided_by FROM agent_approvals').get()
     expect(decided).toMatchObject({ status: 'rejected', decided_by: 'desktop' })
+  }, 20000)
+
+  // 阶段 2：构造「沙箱已安装且账号在线」的假就绪态（文件三件套 + stub 探测与 helper 协议）
+  function seedSandboxFiles() {
+    const dir = sandboxPaths.sandboxDir()
+    fs.mkdirSync(dir, { recursive: true })
+    const helperFile = sandboxPaths.helperPath()
+    const pwFile = sandboxPaths.passwordFile()
+    fs.writeFileSync(helperFile, 'stub')
+    fs.writeFileSync(pwFile, 'stub')
+    try {
+      fs.mkdirSync(sandboxPaths.SWAP_DIR, { recursive: true })
+    } catch {
+      // 非管理员建不了交换目录时依赖既有目录
+    }
+    return { helperFile, pwFile }
+  }
+  function cleanupSandboxFiles(helperFile, pwFile) {
+    try {
+      fs.rmSync(helperFile, { force: true })
+      fs.rmSync(pwFile, { force: true })
+    } finally {
+      resetUsability()
+    }
+  }
+  function stubSandboxRuntime() {
+    // 账号探测（net user）与 icacls 全部返回成功
+    vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    // helper 协议应答：OK 0 0 <base64('sandbox-ok')>
+    vi.spyOn(cp, 'execFile').mockImplementation((_file, _args, _opts, cb) => {
+      const b64 = Buffer.from('sandbox-ok', 'utf8').toString('base64')
+      queueMicrotask(() => cb(null, `OK 0 0 ${b64}`))
+      return { pid: 4242, once: () => {}, on: () => {}, kill: () => {}, killed: false }
+    })
+  }
+
+  it('阶段 2 语义切换：变更前确认模式下沙箱可用时普通命令免确认，台账记 sandbox=1', async () => {
+    repos.setSetting(db, 'agentCommandSandbox', 'on')
+    const { helperFile, pwFile } = seedSandboxFiles()
+    stubSandboxRuntime()
+    try {
+      const cid = seedConversation('confirm')
+      scripted(
+        response({ tool_calls: [tool('run_command', { command: 'Write-Output ok' })] }),
+        response({ content: '完成。' })
+      )
+      const run = await agent.startAgentRun({ conversationId: cid, goal: '跑命令', permission: 'confirm' })
+      await waitDone(run.runId)
+      const call = callsOf(run.runId, 'run_command')[0]
+      // 沙箱可用：不弹确认卡（无审批行）；确认来源记 sandbox；执行标记与输出走沙箱通道
+      expect(db.prepare('SELECT COUNT(*) AS n FROM agent_approvals').get().n).toBe(0)
+      expect(call.confirmed_by).toBe('sandbox')
+      expect(call.sandbox).toBe(1)
+      expect(String(call.result)).toContain('sandbox-ok')
+    } finally {
+      cleanupSandboxFiles(helperFile, pwFile)
+    }
+  }, 20000)
+
+  it('阶段 2：完全访问档语义不变——沙箱可用时普通命令仍 permission:full 自动放行', async () => {
+    repos.setSetting(db, 'agentCommandSandbox', 'on')
+    const { helperFile, pwFile } = seedSandboxFiles()
+    stubSandboxRuntime()
+    try {
+      const cid = seedConversation('full')
+      scripted(
+        response({ tool_calls: [tool('run_command', { command: 'Write-Output ok' })] }),
+        response({ content: '完成。' })
+      )
+      const run = await agent.startAgentRun({ conversationId: cid, goal: '跑命令', permission: 'full' })
+      await waitDone(run.runId)
+      const call = callsOf(run.runId, 'run_command')[0]
+      expect(call.confirmed_by).toBe('permission:full')
+      expect(call.sandbox).toBe(1)
+      expect(String(call.result)).toContain('sandbox-ok')
+    } finally {
+      cleanupSandboxFiles(helperFile, pwFile)
+    }
+  }, 20000)
+
+  it('阶段 2：沙箱可用时破坏性命令仍逐次确认（免确认语义不覆盖 destructive）', async () => {
+    repos.setSetting(db, 'agentCommandSandbox', 'on')
+    const { helperFile, pwFile } = seedSandboxFiles()
+    stubSandboxRuntime()
+    try {
+      const cid = seedConversation('autonomous')
+      scripted(
+        response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }),
+        response({ content: '已放弃。' })
+      )
+      const run = await agent.startAgentRun({ conversationId: cid, goal: '删目录', permission: 'autonomous' })
+      await waitPending('run_command')
+      expect(pendingApproval().risk_level).toBe('destructive')
+      expect(approve(false)).toBe(true)
+      await waitDone(run.runId)
+      expect(callsOf(run.runId, 'run_command')).toEqual([])
+    } finally {
+      cleanupSandboxFiles(helperFile, pwFile)
+    }
   }, 20000)
 })

@@ -67,7 +67,8 @@ async function enable() {
     helperOut
   })
   // Start-Process -Verb RunAs 触发 UAC；-Wait 等安装完成；.ExitCode 回传提升进程退出码。
-  // 用户点「否」时 Start-Process 抛错，外层 powershell 退出码非 0 且 result 文件不更新。
+  // 用户点「否」时 Start-Process 抛错，外层 powershell 非零退出 → 按非零回传，
+  // 与「等待超时」（无退出码）区分开，不能把取消/失败误报成超时。
   const launcher = `(Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '${inner.replace(
     /'/g,
     "''"
@@ -79,6 +80,12 @@ async function enable() {
       { timeout: 360000, windowsHide: true, encoding: 'utf8', maxBuffer: 1024 * 64 },
       (err, stdout) => {
         if (err && err.killed) return resolve(null)
+        if (err) {
+          const code = Number.isInteger(err.code)
+            ? err.code
+            : parseInt(String(stdout || '').trim().split(/\r?\n/).pop(), 10)
+          return resolve(Number.isFinite(code) && code !== 0 ? code : 1)
+        }
         const code = parseInt(String(stdout || '').trim().split(/\r?\n/).pop(), 10)
         resolve(Number.isFinite(code) ? code : null)
       }

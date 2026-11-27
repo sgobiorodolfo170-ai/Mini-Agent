@@ -458,6 +458,13 @@ async function loadBootstrap(): Promise<void> {
     if (epoch) streamEpoch.value = epoch
     const seq = Number(field(data, ['snapshot_seq', 'snapshotSeq', 'seq'], 0))
     if (Number.isFinite(seq) && seq > 0) lastSeq.value = seq
+    const sb = data.sandbox as { mode?: unknown; installed?: unknown } | undefined
+    if (sb) {
+      sandboxStatus.value = {
+        mode: sb.mode === 'on' ? 'on' : 'off',
+        installed: sb.installed === true
+      }
+    }
   } catch (e) {
     const err = toApiError(e)
     if (err.status !== 404) pushToast('warn', '快照信息读取失败：' + messageOf(err.message))
@@ -1411,6 +1418,14 @@ const PERMISSION_HINTS: Record<PermissionMode, string> = {
   full: '完全访问：写入与命令免确认，仅破坏性操作询问。'
 }
 const permission = ref<PermissionMode>('confirm')
+// D7（阶段 2）：命令沙箱只读状态展示（bootstrap 下发），开关仍只在桌面设置页
+const sandboxStatus = ref<{ mode: string; installed: boolean } | null>(null)
+const sandboxText = computed(() => {
+  const s = sandboxStatus.value
+  if (!s) return '未知'
+  if (s.mode !== 'on') return '关闭'
+  return s.installed ? '已启用（已安装）' : '已启用（未安装）'
+})
 const cluster = ref(false)
 const messagesEl = ref<HTMLElement | null>(null)
 
@@ -2038,6 +2053,9 @@ onBeforeUnmount(() => {
             <p class="muted small">
               {{ PERMISSION_HINTS[permission] }}
               {{ cluster ? ' 集群已开启：模型先提交计划，确认后才执行子任务。' : '' }}
+            </p>
+            <p class="muted small" data-testid="remote-sandbox-status">
+              命令沙箱：{{ sandboxText }}
             </p>
             <p v-if="!capability.operator" class="muted small">
               当前角色 {{ capability.role }}（{{ roleHint }}），不能启动任务。

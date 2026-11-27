@@ -1048,11 +1048,11 @@ function listChildRuns(db, parentRunId) {
 
 function logToolCall(
   db,
-  { runId, step, tool, args, riskLevel, confirmedBy, result, error, durationMs, callId = null }
+  { runId, step, tool, args, riskLevel, confirmedBy, result, error, durationMs, callId = null, sandbox = 0 }
 ) {
   db.prepare(
     `INSERT INTO agent_tool_calls(run_id, step, tool, args, risk_level, confirmed_by, call_id,
-     result, error, duration_ms, at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`
+     result, error, duration_ms, sandbox, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     runId,
     step,
@@ -1064,6 +1064,7 @@ function logToolCall(
     result ? String(result).slice(0, 20000) : null,
     error || null,
     durationMs ?? null,
+    sandbox ? 1 : 0,
     now()
   )
 }
@@ -1081,9 +1082,9 @@ function startToolCall(db, { runId, step, tool, args, riskLevel, confirmedBy, ca
   return Number(info.lastInsertRowid)
 }
 
-function finishToolCall(db, id, { result, error, durationMs }) {
+function finishToolCall(db, id, { result, error, durationMs, sandbox = 0 }) {
   db.prepare(
-    `UPDATE agent_tool_calls SET result=?, error=?, duration_ms=?, status=?, finished_at=?
+    `UPDATE agent_tool_calls SET result=?, error=?, duration_ms=?, status=?, finished_at=?, sandbox=?
      WHERE id=?`
   ).run(
     result ? String(result).slice(0, 20000) : null,
@@ -1091,6 +1092,7 @@ function finishToolCall(db, id, { result, error, durationMs }) {
     durationMs ?? null,
     error ? 'failed' : 'done',
     now(),
+    sandbox ? 1 : 0,
     id
   )
 }

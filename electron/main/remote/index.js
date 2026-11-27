@@ -15,6 +15,7 @@ const { parseEnvelope, remoteError, secretEqual, tokenHash } = require('./protoc
 const repos = require('../../store/repos')
 const certificates = require('./certificate-service')
 const { createSyncService } = require('../sync/service')
+const sandboxSetup = require('../agent/sandbox/setup')
 
 function networkInterfaces() {
   const out = []
@@ -96,6 +97,17 @@ class RemoteControlManager {
       devices: this.auth.listDevices(),
       pairings: this.auth.listPairings()
     })
+  }
+  // D7（阶段 2）：远程端只读展示命令沙箱状态；控制开关仍只在桌面设置页。
+  sandboxStatus() {
+    const mode = String(repos.getSetting(this.db, 'agentCommandSandbox') || 'off')
+    let installed = false
+    try {
+      installed = !!sandboxSetup.status().installed
+    } catch {
+      installed = false
+    }
+    return { mode: mode === 'on' ? 'on' : 'off', installed }
   }
   getState() {
     return {
@@ -256,7 +268,10 @@ class RemoteControlManager {
         return { authenticated: false, epoch: this.events.epoch(), transport }
       }
     })
-    app.get('/api/v1/bootstrap', async (req) => this.events.snapshot(req.remoteAuth))
+    app.get('/api/v1/bootstrap', async (req) => ({
+      ...this.events.snapshot(req.remoteAuth),
+      sandbox: this.sandboxStatus()
+    }))
     app.get('/api/v1/conversations', async (req) => this.auth.listConversations(req.remoteAuth))
     app.post('/api/v1/conversations', async (req) =>
       this.router.execute(

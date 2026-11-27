@@ -651,6 +651,7 @@ async function copyResult(c) {
               <span v-if="c.confirmed_by" class="text-xs text-ink-muted"
                 >确认方式：{{ c.confirmed_by }}</span
               >
+              <span v-if="c.sandbox" class="text-xs text-ok-ink">沙箱内</span>
               <span class="text-xs text-ink-muted ml-auto">{{ c.duration_ms }} ms</span>
             </div>
             <details :open="!!c.error">

@@ -24,9 +24,17 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const { parseHelperLine, run, isReady, ensureDirAcl, resetDirCache } = require(
-  '../../electron/main/agent/sandbox/executor'
-)
+const {
+  parseHelperLine,
+  run,
+  isReady,
+  isUsable,
+  markDegraded,
+  resetUsability,
+  ensureDirAcl,
+  resetDirCache
+} = require('../../electron/main/agent/sandbox/executor')
+const sandboxPaths = require('../../electron/main/agent/sandbox/paths')
 
 describe('parseHelperLine（helper stdout 协议）', () => {
   it('OK 行：退出码/超时位/输出 base64', () => {
@@ -116,5 +124,66 @@ describe('ensureDirAcl（授权目录运行时 ACL）', () => {
 
   it('目录不存在返回 false', () => {
     expect(ensureDirAcl(path.join(dir, 'missing'))).toBe(false)
+  })
+})
+
+describe('isUsable（沙箱账号可用性，阶段 2）', () => {
+  let helperFile
+  let pwFile
+  beforeEach(() => {
+    resetUsability()
+    resetDirCache()
+    helperFile = sandboxPaths.helperPath()
+    pwFile = sandboxPaths.passwordFile()
+    fs.rmSync(helperFile, { force: true })
+    fs.rmSync(pwFile, { force: true })
+    try {
+      fs.mkdirSync(sandboxPaths.SWAP_DIR, { recursive: true })
+    } catch {
+      // 非管理员环境建不了交换目录时，依赖既有目录或跳过相关断言
+    }
+  })
+  afterEach(() => {
+    resetUsability()
+    fs.rmSync(helperFile, { force: true })
+    fs.rmSync(pwFile, { force: true })
+  })
+
+  it('文件三件套缺失 → false 且不发起账号探测（短路）', () => {
+    const spy = vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    expect(isUsable()).toBe(false)
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('文件齐全 + 账号在线 → true，缓存有效期内不重复探测', () => {
+    const spy = vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    fs.writeFileSync(helperFile, 'stub')
+    fs.writeFileSync(pwFile, 'stub')
+    expect(isUsable()).toBe(true)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(isUsable()).toBe(true)
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('账号被删（net user 非 0）→ isUsable false，run 返回「沙箱账号不可用」失败安全', async () => {
+    vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 2 })
+    fs.writeFileSync(helperFile, 'stub')
+    fs.writeFileSync(pwFile, 'stub')
+    expect(isUsable()).toBe(false)
+    const r = await run({ command: 'Write-Output ok', cwd: tmpdir(), timeoutMs: 5000 })
+    expect(r.failClosed).toBe(true)
+    expect(r.output).toContain('沙箱账号不可用')
+    expect(r.output).not.toContain('sandbox-ok')
+  })
+
+  it('markDegraded 后立即可用性为 false，resetUsability 恢复', () => {
+    vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    fs.writeFileSync(helperFile, 'stub')
+    fs.writeFileSync(pwFile, 'stub')
+    expect(isUsable()).toBe(true)
+    markDegraded()
+    expect(isUsable()).toBe(false)
+    resetUsability()
+    expect(isUsable()).toBe(true)
   })
 })

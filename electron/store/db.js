@@ -3,7 +3,7 @@ const path = require('path')
 
 const { RUN_SCHEMA, recoverRuns } = require('./run-storage')
 const { LEGACY_PERMISSION_MODES } = require('../main/agent/permission')
-const SCHEMA_VERSION = 21
+const SCHEMA_VERSION = 22
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -591,6 +591,17 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
           WHERE json_valid(mandate_json) AND json_extract(mandate_json,'$.permissionMode')
             IN (${inList});
         `)
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+    if (current < 22) {
+      // v22：命令沙箱审计字段（阶段 2）。run_command 真实以沙箱账号执行的行记 1，
+      // 桌面/远程审计可区分「沙箱内执行」与普通执行（引入方案 §3.5）。
+      const { transaction } = require('../main/remote/protocol')
+      transaction(db, () => {
+        if (!columnExists(db, 'agent_tool_calls', 'sandbox')) {
+          db.exec('ALTER TABLE agent_tool_calls ADD COLUMN sandbox INTEGER NOT NULL DEFAULT 0')
+        }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })
     }

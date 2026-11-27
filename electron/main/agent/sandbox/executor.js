@@ -122,6 +122,51 @@ function parseHelperLine(stdout) {
   return { ok: true, exitCode: Number.isFinite(exitCode) ? exitCode : -1, timedOut, output }
 }
 
+// 沙箱账号可用性（阶段 2）：isReady 只查文件三件套，账号被删/密码失效时文件仍在。
+// decide() 层（弹卡/免确认）与 executor 层（执行）都要感知，fail closed 口径一致：
+// 账号缺失 → 不免确认、不执行，绝不回退普通权限（引入方案 §3.5）。
+const ACCOUNT_PROBE_TTL = 30000
+const ACCOUNT_DEGRADE_TTL = 60000
+let accountState = { ok: null, checkedAt: 0, degradedUntil: 0 }
+
+function accountExists() {
+  try {
+    const r = cp.spawnSync('net.exe', ['user', SANDBOX_ACCOUNT], {
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 15000
+    })
+    return r.status === 0
+  } catch {
+    return false
+  }
+}
+
+// 账号探测（30s 缓存）；被降级标记后 60s 内直接按不可用处理，到期重新探测（自愈）。
+function accountReady() {
+  const now = Date.now()
+  if (now < accountState.degradedUntil) return false
+  if (accountState.ok === null || now - accountState.checkedAt > ACCOUNT_PROBE_TTL) {
+    accountState = { ok: accountExists(), checkedAt: now, degradedUntil: 0 }
+  }
+  return accountState.ok
+}
+
+// helper 执行失败（登录失败/异常退出）即降级：下一次决策立即按不可用处理，不等缓存过期
+function markDegraded() {
+  accountState = { ok: false, checkedAt: Date.now(), degradedUntil: Date.now() + ACCOUNT_DEGRADE_TTL }
+}
+
+// 决策层与执行层共用的可用性口径：文件三件套 + 账号在线
+function isUsable() {
+  return isReady() && accountReady()
+}
+
+// 测试注入口：清空可用性缓存与降级标记
+function resetUsability() {
+  accountState = { ok: null, checkedAt: 0, degradedUntil: 0 }
+}
+
 // 沙箱账号 profile 相关变量由 helper 生成（指向沙箱账号自身目录）；
 // 白名单透传时剔除真实用户的 profile 变量，避免指向沙箱账号不可读的路径。
 const PROFILE_VARS = new Set([
@@ -139,6 +184,9 @@ function run({ command, cwd, timeoutMs = 60000 }) {
   return new Promise((resolve) => {
     if (!isReady()) {
       return resolve(failClosed('沙箱未就绪（未安装或组件缺失，设置 → 智能任务 → 命令沙箱）'))
+    }
+    if (!accountReady()) {
+      return resolve(failClosed('沙箱账号不可用（账号被删除或登录失败）——拒绝执行，不回退普通权限'))
     }
     if (!ensureDirAcl(cwd)) {
       return resolve(failClosed('授权目录沙箱 ACL 配置失败（目录非当前用户属主或不可写）'))
@@ -179,6 +227,8 @@ function run({ command, cwd, timeoutMs = 60000 }) {
       (err, stdout) => {
         const parsed = parseHelperLine(stdout)
         if (!parsed.ok) {
+          // helper 层失败（登录失败/exe 损坏/异常退出）→ 降级：后续决策立即按不可用处理
+          markDegraded()
           const detail = parsed.error + (err && !err.killed ? `（${String(err.message).slice(0, 120)}）` : '')
           return resolve(failClosed(`helper 执行失败: ${String(detail).slice(0, 300)}`))
         }
@@ -207,4 +257,4 @@ function resetDirCache() {
   }
 }
 
-module.exports = { run, isReady, ensureDirAcl, parseHelperLine, resetDirCache }
+module.exports = { run, isReady, isUsable, markDegraded, resetUsability, ensureDirAcl, parseHelperLine, resetDirCache }

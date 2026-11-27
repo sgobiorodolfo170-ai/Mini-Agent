@@ -1673,13 +1673,14 @@ async function doAgentRun({
   }
   const decide = async ({ name, args, riskLevel }) => {
     let risk = escalateRisk(name, args, riskLevel, ctx.authorizedDirs)
-    // 阶段 1 fail closed：命令沙箱已启用但不可用时，run_command 一律升到 destructive
-    //（逐次确认）——绝不在「期望沙箱」的状态下静默以当前用户权限自动放行（引入方案 §3.5）。
+    // 阶段 1/2 fail closed：命令沙箱已启用但不可用（未安装/组件缺失/账号被删）时，
+    // run_command 一律升到 destructive（逐次确认）——绝不在「期望沙箱」的状态下
+    // 静默以当前用户权限自动放行（引入方案 §3.5）。
     if (
       ctx.commandSandbox === 'on' &&
       name === 'run_command' &&
       risk !== 'destructive' &&
-      !sandboxExecutor.isReady()
+      !sandboxExecutor.isUsable()
     ) {
       risk = 'destructive'
     }
@@ -1737,6 +1738,17 @@ async function doAgentRun({
         confirmedBy: 'permission:plan',
         denyMessage: PLAN_DENY_MESSAGE
       })
+    }
+    // 阶段 2 语义切换（D2）：沙箱可用时，confirm/autonomous 对沙箱内 run_command 免逐次
+    // 确认——OS 边界兜底替代人工审批；destructive/出界预判（risk 已升级）仍逐次确认；
+    // full 档在上方 verdict==='auto' 已返回（permission:full），plan 档在 deny 分支已拒绝。
+    if (
+      name === 'run_command' &&
+      ctx.commandSandbox === 'on' &&
+      sandboxExecutor.isUsable() &&
+      risk !== 'destructive'
+    ) {
+      return settle({ allowed: true, confirmedBy: 'sandbox' })
     }
     const decision = await getControlRuntime(db).approvals.decide({
       runId,
@@ -1816,7 +1828,9 @@ async function doAgentRun({
     repos.finishToolCall(db, ledgerId, {
       result: resultText,
       error,
-      durationMs: Date.now() - t0
+      durationMs: Date.now() - t0,
+      // 阶段 2 审计：run_command 是否真实在沙箱内执行（fail closed 结果记 0）
+      sandbox: tool.name === 'run_command' ? (ctx.lastCommandSandboxed ? 1 : 0) : 0
     })
     if (tool.name === 'update_todo' && !error) {
       const todo = JSON.parse(JSON.stringify(ctx.todo))

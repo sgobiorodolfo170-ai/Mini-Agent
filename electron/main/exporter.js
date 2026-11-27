@@ -269,6 +269,7 @@ async function importAll(db, srcPath, { encryptSecret = (s) => s } = {}) {
         'result',
         'error',
         'duration_ms',
+        'sandbox',
         'at'
       ],
       data.calls || []
