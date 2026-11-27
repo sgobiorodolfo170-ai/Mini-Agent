@@ -2,6 +2,7 @@ const repos = require('../../store/repos')
 const gateway = require('../gateway')
 const agent = require('../agent')
 const { canonicalJson, remoteError, tokenHash, transaction } = require('./protocol')
+const { normalizePermission } = require('../agent/permission')
 const { createRunControl } = require('./run-control-service')
 
 class RemoteCommandRouter {
@@ -141,12 +142,14 @@ class RemoteCommandRouter {
       return { status: 'accepted', stopped: gateway.stopChat(message.id) }
     }
     if (c.type === 'agent.run.start') {
-      // 远程只支持变更前确认与自主模式（落地方案 §5.8/D6）：autonomous 原样；
-      // plan/full/旧值/未指定一律按 confirm，不放大。会话权限由 registerRuns 写回。
-      const permission = p.permission === 'autonomous' ? 'autonomous' : 'confirm'
+      // 远程与桌面同一套四级权限模型（2026-11-27 对齐）：plan/confirm/autonomous/full
+      // 原样放行；旧值、非法值、未指定经 normalizePermission 归一为 confirm，不放大。
+      // 会话权限由 registerRuns 写回；工具级裁定走桌面同一份 decideToolPermission。
+      const permission = normalizePermission(p.permission)
       const cluster = !!p.cluster
-      if (cluster && permission !== 'autonomous')
-        throw remoteError('INVALID_MESSAGE', '远程变更前确认模式不可开启集群', 400)
+      // 与桌面输入区一致：集群依赖派发写入操作，只在自主/完全访问下开放。
+      if (cluster && !['autonomous', 'full'].includes(permission))
+        throw remoteError('INVALID_MESSAGE', '集群需在自主模式或完全访问下开启', 400)
       const goal = String(p.goal || p.content || '').trim()
       if (!goal || goal.length > 16000)
         throw remoteError('INVALID_MESSAGE', '任务目标为空或超过长度限制')

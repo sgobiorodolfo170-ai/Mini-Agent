@@ -94,6 +94,10 @@ describe('手机远程控制 UI E2E', () => {
 
     await page.getByTestId('remote-tab-runs').click()
     await expectVisible(page.getByText('任务列表', { exact: true }))
+    await expectVisible(page.getByTestId('remote-perm-plan'))
+    await expectVisible(page.getByTestId('remote-perm-confirm'))
+    await expectVisible(page.getByTestId('remote-perm-autonomous'))
+    await expectVisible(page.getByTestId('remote-perm-full'))
     await page.getByTestId('remote-tab-approvals').click()
     await expectVisible(page.getByText('待审批（0）', { exact: true }))
     await page.getByTestId('remote-tab-device').click()

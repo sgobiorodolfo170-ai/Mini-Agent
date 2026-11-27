@@ -1395,7 +1395,22 @@ const respondedApprovals = new Set<string>()
 
 const draft = ref('')
 const goal = ref('')
-const permission = ref<'autonomous' | 'confirm'>('confirm')
+// 与桌面同一套四级权限模型（2026-11-27 对齐）；标签与桌面输入区 PERMISSION_META 一致。
+type PermissionMode = 'plan' | 'confirm' | 'autonomous' | 'full'
+const PERMISSION_OPTIONS: PermissionMode[] = ['plan', 'confirm', 'autonomous', 'full']
+const PERMISSION_LABELS: Record<PermissionMode, string> = {
+  plan: '计划模式',
+  confirm: '变更前确认',
+  autonomous: '自主模式',
+  full: '完全访问'
+}
+const PERMISSION_HINTS: Record<PermissionMode, string> = {
+  plan: '计划模式：先出计划，写入与命令直接拒绝。',
+  confirm: '变更前确认：每次修改文件前都会询问。',
+  autonomous: '自主模式：常规操作直接执行，有风险时询问。',
+  full: '完全访问：写入与命令免确认，仅破坏性操作询问。'
+}
+const permission = ref<PermissionMode>('confirm')
 const cluster = ref(false)
 const messagesEl = ref<HTMLElement | null>(null)
 
@@ -1405,9 +1420,12 @@ async function scrollMessages(): Promise<void> {
   if (el) el.scrollTop = el.scrollHeight
 }
 
-function setPermission(value: 'autonomous' | 'confirm'): void {
+const clusterAllowed = computed(
+  () => permission.value === 'autonomous' || permission.value === 'full'
+)
+function setPermission(value: PermissionMode): void {
   permission.value = value
-  if (value === 'confirm') cluster.value = false
+  if (!clusterAllowed.value) cluster.value = false
 }
 
 async function sendChat(): Promise<void> {
@@ -1482,12 +1500,21 @@ async function startRun(): Promise<void> {
     pushToast('warn', '当前设备角色为只读，无法启动任务')
     return
   }
-  if (permission.value === 'confirm') cluster.value = false
+  if (!clusterAllowed.value) cluster.value = false
   if (permission.value === 'autonomous') {
     const ok = await confirmAction({
       title: '以自主权限启动任务',
       message:
-        'autonomous 允许 Agent 在授权目录内自主调用工具（含写操作）。请确认目标描述清晰、范围可控。',
+        '自主模式允许 Agent 在授权目录内自主调用工具（含写操作）。请确认目标描述清晰、范围可控。',
+      confirmText: '确认启动',
+      danger: true
+    })
+    if (!ok) return
+  } else if (permission.value === 'full') {
+    const ok = await confirmAction({
+      title: '以完全访问启动任务',
+      message:
+        '完全访问允许 Agent 免确认执行写入与命令，仅破坏性操作会询问。请确认目标描述清晰、范围可控。',
       confirmText: '确认启动',
       danger: true
     })
@@ -1619,7 +1646,7 @@ async function respondApproval(
   const ok = await confirmAction({
     title: decision === 'approved' ? '批准执行该工具' : '拒绝该工具调用',
     message:
-      `工具：${approval.tool}\n风险：${approval.risk || '未标注'}\n参数摘要：${approval.argsSummary || '（无）'}\n` +
+      `工具：${approval.tool}\n风险：${riskLabel(approval.risk)}\n参数摘要：${approval.argsSummary || '（无）'}\n` +
       (decision === 'approved'
         ? '批准后桌面 Agent 将在执行前再次校验参数摘要与权限，不保证立即完成。'
         : '拒绝结果会作为工具失败返回给 Agent 循环。'),
@@ -1719,10 +1746,20 @@ function msgClass(m: Message): string {
   )
 }
 
+// 风险文案与桌面 ConfirmCard riskText 对齐（2026-11-27）：风险级 → 中文。
+function riskLabel(risk?: string): string {
+  const r = (risk || '').toLowerCase()
+  if (r === 'routine') return '常规变更'
+  if (r === 'side_effect') return '副作用'
+  if (r === 'destructive') return '破坏性'
+  if (r === 'readonly' || r === 'read_only') return '只读'
+  return risk || '未标注'
+}
 function riskClass(risk?: string): string {
   const r = (risk || '').toLowerCase()
-  if (r.includes('high') || r.includes('critical') || r.includes('高')) return 'badge badge-bad'
-  if (r.includes('medium') || r.includes('中')) return 'badge badge-warn'
+  if (r === 'destructive') return 'badge badge-bad'
+  if (r === 'side_effect') return 'badge badge-warn'
+  if (r === 'readonly' || r === 'read_only') return 'badge badge-info'
   return 'badge badge-ok'
 }
 
@@ -1970,25 +2007,21 @@ onBeforeUnmount(() => {
             <div class="row row-between">
               <div class="seg" role="group" aria-label="权限">
                 <button
+                  v-for="m in PERMISSION_OPTIONS"
+                  :key="m"
                   type="button"
-                  :class="{ active: permission === 'confirm' }"
-                  @click="setPermission('confirm')"
+                  :class="{ active: permission === m }"
+                  :data-testid="'remote-perm-' + m"
+                  @click="setPermission(m)"
                 >
-                  变更前确认
-                </button>
-                <button
-                  type="button"
-                  :class="{ active: permission === 'autonomous' }"
-                  @click="setPermission('autonomous')"
-                >
-                  自主
+                  {{ PERMISSION_LABELS[m] }}
                 </button>
               </div>
               <label class="row row-end" style="gap: 8px">
                 <input
                   v-model="cluster"
                   type="checkbox"
-                  :disabled="permission === 'confirm' || !capability.operator"
+                  :disabled="!clusterAllowed || !capability.operator"
                   data-testid="remote-cluster-toggle"
                 />
                 <span>Agent 集群</span>
@@ -2003,11 +2036,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
             <p class="muted small">
-              {{
-                permission === 'autonomous'
-                  ? '自主模式：常规操作直接执行，有风险时询问。'
-                  : '变更前确认：每次修改文件前都会询问。'
-              }}
+              {{ PERMISSION_HINTS[permission] }}
               {{ cluster ? ' 集群已开启：模型先提交计划，确认后才执行子任务。' : '' }}
             </p>
             <p v-if="!capability.operator" class="muted small">
@@ -2132,7 +2161,7 @@ onBeforeUnmount(() => {
           <article v-for="a in approvals" :key="a.id" class="card">
             <header class="row row-between">
               <strong>{{ a.tool }}</strong>
-              <span :class="riskClass(a.risk)">{{ a.risk || 'risk?' }}</span>
+              <span :class="riskClass(a.risk)">{{ riskLabel(a.risk) }}</span>
             </header>
             <p v-if="a.argsSummary" class="args">{{ a.argsSummary }}</p>
             <p class="muted small">

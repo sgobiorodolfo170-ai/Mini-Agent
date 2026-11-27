@@ -105,17 +105,38 @@ describe('RemoteCommandRouter', () => {
     ).resolves.toMatchObject({ status: 'accepted', plan: { status: 'rejected' } })
   })
 
-  it('operator 不能以 confirm 权限开启远程集群', async () => {
-    await expect(
-      router.execute(
-        { deviceId: device.device_id, role: 'operator' },
-        cmd('agent.run.start', { goal: 'test', permission: 'confirm', cluster: true }),
-        'tls'
-      )
-    ).rejects.toThrow(/变更前确认模式不可开启集群/)
+  it('集群权限对齐桌面：confirm/plan 拒绝，autonomous/full 允许', async () => {
+    const agentModule = require('../../electron/main/agent')
+    const spy = vi
+      .spyOn(agentModule, 'startAgentRun')
+      .mockResolvedValue({ runId: 'run-cluster', reused: false })
+    const authCtx = { deviceId: device.device_id, role: 'operator' }
+    try {
+      for (const permission of ['confirm', 'plan']) {
+        await expect(
+          router.execute(
+            authCtx,
+            cmd('agent.run.start', { goal: 'test', permission, cluster: true }),
+            'tls'
+          )
+        ).rejects.toThrow(/集群需在自主模式或完全访问下开启/)
+      }
+      for (const permission of ['autonomous', 'full']) {
+        await router.execute(
+          authCtx,
+          cmd('agent.run.start', { goal: 'test', permission, cluster: true }),
+          'tls'
+        )
+      }
+      expect(
+        spy.mock.calls.filter((call) => call[0].cluster).map((call) => call[0].permission)
+      ).toEqual(['autonomous', 'full'])
+    } finally {
+      spy.mockRestore()
+    }
   })
 
-  it('远程权限白名单：autonomous 原样，plan/full/未指定一律按 confirm', async () => {
+  it('远程权限对齐桌面：plan/confirm/autonomous/full 原样，旧值/非法/未指定归一', async () => {
     const agentModule = require('../../electron/main/agent')
     const spy = vi.spyOn(agentModule, 'startAgentRun').mockResolvedValue({
       runId: 'run-whitelist',
@@ -123,24 +144,32 @@ describe('RemoteCommandRouter', () => {
     })
     const authCtx = { deviceId: device.device_id, role: 'operator' }
     try {
-      for (const permission of [undefined, 'plan', 'full', 'confirm']) {
+      // 依次：未指定、非法值、旧值 default、旧值 readonly、plan、confirm、autonomous、full
+      for (const permission of [
+        undefined,
+        'bogus',
+        'default',
+        'readonly',
+        'plan',
+        'confirm',
+        'autonomous',
+        'full'
+      ]) {
         await router.execute(
           authCtx,
           cmd('agent.run.start', { goal: 'test', permission }),
           'tls'
         )
       }
-      await router.execute(
-        authCtx,
-        cmd('agent.run.start', { goal: 'test', permission: 'autonomous' }),
-        'tls'
-      )
       expect(spy.mock.calls.map((call) => call[0].permission)).toEqual([
         'confirm',
         'confirm',
         'confirm',
+        'plan',
+        'plan',
         'confirm',
-        'autonomous'
+        'autonomous',
+        'full'
       ])
     } finally {
       spy.mockRestore()
