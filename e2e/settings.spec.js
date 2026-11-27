@@ -255,6 +255,8 @@ describe('设置页 MCP 配置校验', () => {
       const repos = require('../electron/store/repos')
       repos.setSetting(dbm.get(), 'agentMcpServers', raw)
     }, invalid)
+    // 设置 store 在渲染进程启动时读取一次；写库后必须重载才会按「已存配置」走加载期校验。
+    await win.reload()
     await win.getByTestId('nav-settings').click()
     await win.getByTestId('settings-section-agent').click()
     await win.getByTestId('mcp-diagnostics').waitFor()
