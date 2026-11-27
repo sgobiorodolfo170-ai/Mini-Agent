@@ -398,3 +398,22 @@ describe('AgentComposer 视觉与状态验收', () => {
     expect(unexpectedErrors(ctx.consoleErrors)).toEqual([])
   })
 })
+
+describe('无会话时的权限模式记忆（落地方案 §5.7）', () => {
+  it('无活动会话时选计划模式并发送首条消息，pill 仍为所选模式', async () => {
+    const { win, mock } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+    await win.getByTestId('nav-chat').click()
+    // 尚未创建任何会话：先选「计划模式」（仅内存），再发送首条消息
+    await win.getByTestId('agent-toggle').click()
+    await win.getByRole('menuitemradio', { name: /计划模式/ }).click()
+    await win.getByTestId('chat-input').fill('先出计划再动手')
+    await win.keyboard.press('Enter')
+    // 发送会自动建会话并完成任务；结束后模式 pill 仍显示计划模式（不再被默认值覆盖）
+    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+    expect((await win.getByTestId('agent-toggle').innerText()).trim()).toContain('计划模式')
+    // 计划模式硬拒绝：不弹确认卡
+    expect(await win.getByText('Agent 请求确认').count()).toBe(0)
+    expect(unexpectedErrors(ctx.consoleErrors)).toEqual([])
+  })
+})

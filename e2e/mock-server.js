@@ -20,6 +20,8 @@ export function createMockServer() {
     failKeys: new Set(),
     mode: 'normal',
     agentFile: '',
+    // 完全访问用例：写入后追加一条普通命令，验证免确认直接执行
+    agentCommand: false,
     // 集群验证：主 Agent 第一次调用 spawn_agent 时派发多个子任务
     clusterSpawn: false,
     transferRun: false,
@@ -640,6 +642,35 @@ export function createMockServer() {
           return
         }
         if (hasToolResult) {
+          if (
+            state.agentCommand &&
+            !msgs.some((m) => m.role === 'tool' && m.tool_call_id === 'call-cmd')
+          ) {
+            sse(res, [
+              JSON.stringify({
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: 'call-cmd',
+                          type: 'function',
+                          function: {
+                            name: 'run_command',
+                            arguments: JSON.stringify({ command: 'Write-Output e2e-ok' })
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }),
+              JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })
+            ])
+            return
+          }
           sse(res, [
             JSON.stringify({
               choices: [{ index: 0, delta: { content: '文件已写入，任务完成。' } }]
