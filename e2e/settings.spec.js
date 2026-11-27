@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchApp, setupProviderAndKey, unexpectedErrors } from './helpers'
+import {
+  closeApp,
+  launchApp,
+  patchOpenDialog,
+  setupProviderAndKey,
+  unexpectedErrors
+} from './helpers'
 
 let ctx
 
@@ -106,108 +112,103 @@ describe('设置页「会话」分组（会话设置迁入）', () => {
   })
 })
 
-describe('设置页「智能任务安全」分组', () => {
-  it('默认不授权，展示工作目录与命令特权提示', async () => {
+describe('设置页「智能任务」目录', () => {
+  it('移除授权目录列表，显示公共默认目录与项目自动授权说明', async () => {
     const { win, consoleErrors } = ctx
     await win.getByTestId('nav-settings').click()
     await win.getByTestId('settings-section-agent').click()
 
     await win.getByTestId('agent-directory-security').waitFor()
-    await win.getByTestId('agent-working-dir').waitFor()
+    await win.getByTestId('agent-default-dir').waitFor()
+    expect(await win.getByTestId('agent-default-dir').textContent()).toContain('未设置')
+    expect(await win.getByTestId('agent-authorized-dirs').count()).toBe(0)
     expect(await win.getByTestId('agent-authorized-dir').count()).toBe(0)
-    expect(await win.getByTestId('agent-working-dir-status').textContent()).toContain('未授权')
-    expect(await win.evaluate(() => window.api.settings.get('agentAuthorizedDirs'))).toBeFalsy()
-    expect(await win.getByText(/run_command 不受上述目录 guard 限制/).count()).toBe(1)
+    expect(await win.getByTestId('agent-add-dir').count()).toBe(0)
+    expect(await win.getByTestId('agent-authorize-working-dir').count()).toBe(0)
+    expect(await win.evaluate(() => window.api.settings.get('agentWorkingDir'))).toBeFalsy()
+    await win.getByText(/自动成为该项目下所有会话的文件读写授权范围/).waitFor()
+    expect(await win.getByText(/run_command 不受文件目录 guard 限制/).count()).toBe(1)
     expect(await win.getByText(/不属于文件沙箱/).count()).toBeGreaterThan(0)
     expect(await win.getByText(/仍需逐次确认/).count()).toBeGreaterThan(0)
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   })
 
-  it('仅在显式点击后授权当前项目目录，去重并持久化', async () => {
-    const { win, mock, consoleErrors } = ctx
-    await setupProviderAndKey(win, mock.url, 'sk-good')
-    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-e2e-work-'))
+  it('公共默认目录持久化，供独立会话与工作区文件使用，并可清除', async () => {
+    const { electronApp, win, consoleErrors } = ctx
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-e2e-default-'))
     try {
-      await win.getByTestId('nav-chat').click()
-      await win.getByTestId('project-add').click()
-      await win.getByTestId('project-name').fill('授权验收')
-      await win.getByTestId('project-path').fill(workDir)
-      await win.getByTestId('project-worktree').uncheck()
-      await win.getByTestId('project-workspace-index').uncheck()
-      await win.getByTestId('project-confirm').click()
-      await win.getByTestId('project-new-conv').click()
-
+      const file = path.join(dir, 'default.txt')
+      fs.writeFileSync(file, '默认目录内容')
+      await patchOpenDialog(electronApp, dir)
       await win.getByTestId('nav-settings').click()
       await win.getByTestId('settings-section-agent').click()
-      expect(await win.getByTestId('agent-working-dir').textContent()).toBe(workDir)
-      expect(await win.getByTestId('agent-authorized-dir').count()).toBe(0)
+      await win.getByTestId('agent-default-dir-pick').click()
 
-      await win.getByTestId('agent-authorize-working-dir').click()
-      await win.waitForFunction(
-        async (dir) => ((await window.api.settings.get('agentAuthorizedDirs')) || []).includes(dir),
-        workDir
-      )
-      expect(await win.getByTestId('agent-authorized-dir').count()).toBe(1)
-      expect(await win.getByTestId('agent-authorize-working-dir').isDisabled()).toBe(true)
-      expect(await win.getByTestId('agent-working-dir-status').textContent()).toContain('已')
+      await expect
+        .poll(() => win.evaluate(() => window.api.settings.get('agentWorkingDir')))
+        .toBe(dir)
+      expect((await win.getByTestId('agent-default-dir').textContent()).trim()).toBe(dir)
+      expect(
+        await win.evaluate(
+          async (target) => (await window.api.workspace.read(target)).content,
+          file
+        )
+      ).toBe('默认目录内容')
+      expect(
+        await win.evaluate(async () =>
+          (await window.api.workspace.roots()).some((root) => root.id === 'dir-default')
+        )
+      ).toBe(true)
 
-      // 通过目录选择器再次添加不同大小写的同一路径，不应产生重复授权。
-      await ctx.electronApp.evaluate(({ dialog }, dir) => {
-        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
-      }, workDir.toUpperCase())
-      await win.getByTestId('agent-add-dir').click()
-      await win.getByRole('status').filter({ hasText: '该目录已在有效授权列表中' }).waitFor()
-      expect(await win.getByTestId('agent-authorized-dir').count()).toBe(1)
-      const saved = await win.evaluate(() => window.api.settings.get('agentAuthorizedDirs'))
-      expect(saved).toEqual([workDir])
-
-      // 刷新后仍保持用户显式授权的结果。
       await win.reload()
       await win.getByTestId('nav-settings').click()
       await win.getByTestId('settings-section-agent').click()
-      await win.getByTestId('agent-authorized-dir').waitFor()
-      expect(await win.getByTestId('agent-authorized-dir').count()).toBe(1)
+      expect((await win.getByTestId('agent-default-dir').textContent()).trim()).toBe(dir)
+
+      await win.getByTestId('agent-default-dir-clear').click()
+      await expect
+        .poll(() => win.evaluate(() => window.api.settings.get('agentWorkingDir')))
+        .toBeNull()
+      expect(await win.getByTestId('agent-default-dir').textContent()).toContain('未设置')
+      expect(
+        await win.evaluate(async () =>
+          (await window.api.workspace.roots()).some((root) => root.id === 'dir-default')
+        )
+      ).toBe(false)
       expect(unexpectedErrors(consoleErrors)).toEqual([])
     } finally {
-      fs.rmSync(workDir, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  it('授权保存失败时回滚列表与 store', async () => {
-    const { win, mock, consoleErrors } = ctx
-    await setupProviderAndKey(win, mock.url, 'sk-good')
-    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-e2e-rollback-'))
+  it('公共默认目录保存失败时回滚界面与 store', async () => {
+    const { electronApp, win, consoleErrors } = ctx
+    const originalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-e2e-default-original-'))
+    const nextDir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-e2e-default-next-'))
     try {
-      await win.getByTestId('nav-chat').click()
-      await win.getByTestId('project-add').click()
-      await win.getByTestId('project-name').fill('回滚验收')
-      await win.getByTestId('project-path').fill(workDir)
-      await win.getByTestId('project-worktree').uncheck()
-      await win.getByTestId('project-workspace-index').uncheck()
-      await win.getByTestId('project-confirm').click()
-      await win.getByTestId('project-new-conv').click()
+      await patchOpenDialog(electronApp, originalDir)
       await win.getByTestId('nav-settings').click()
       await win.getByTestId('settings-section-agent').click()
-      await win.waitForFunction(
-        (dir) =>
-          document.querySelector('[data-testid="agent-working-dir"]')?.textContent.trim() === dir,
-        workDir
-      )
+      await win.getByTestId('agent-default-dir-pick').click()
+      await expect
+        .poll(() => win.evaluate(() => window.api.settings.get('agentWorkingDir')))
+        .toBe(originalDir)
 
-      await ctx.electronApp.evaluate(({ ipcMain }) => {
+      await electronApp.evaluate(({ ipcMain }) => {
         ipcMain.removeHandler('settings:set')
         ipcMain.handle('settings:set', async () => {
           throw new Error('模拟持久化失败')
         })
       })
-      await win.getByTestId('agent-authorize-working-dir').click()
+      await patchOpenDialog(electronApp, nextDir)
+      await win.getByTestId('agent-default-dir-pick').click()
       await win.getByRole('alert').filter({ hasText: '模拟持久化失败' }).waitFor()
-      expect(await win.getByTestId('agent-authorized-dir').count()).toBe(0)
-      expect(await win.getByTestId('agent-working-dir-status').textContent()).toContain('未授权')
-      expect(await win.evaluate(() => window.api.settings.get('agentAuthorizedDirs'))).toBeFalsy()
+      expect((await win.getByTestId('agent-default-dir').textContent()).trim()).toBe(originalDir)
+      expect(await win.evaluate(() => window.api.settings.get('agentWorkingDir'))).toBe(originalDir)
       expect(unexpectedErrors(consoleErrors)).toEqual([])
     } finally {
-      fs.rmSync(workDir, { recursive: true, force: true })
+      fs.rmSync(originalDir, { recursive: true, force: true })
+      fs.rmSync(nextDir, { recursive: true, force: true })
     }
   })
 })

@@ -41,11 +41,7 @@ const { parseMcpServersDetailed } = require('./mcp-client')
 const runtimeLog = require('../runtime-log')
 const { getHub } = require('../events/hub')
 const { parseHooks, applyHooks } = require('../events/hooks')
-const {
-  normalizeMandate,
-  deriveSubMandate,
-  authorizeToolCall
-} = require('./mandate')
+const { normalizeMandate, deriveSubMandate, authorizeToolCall } = require('./mandate')
 const {
   stricterPermission,
   decideToolPermission,
@@ -281,23 +277,28 @@ function lastAssistantContent(messages) {
   return ''
 }
 
-// 任务模式下命令执行目录：会话所属项目的工作目录 → 旧全局设置兑底 → 用户主目录。
-// 单独导出以便单测覆盖优先级。
+function resolveProjectPath(db, conversationId) {
+  if (!conversationId) return null
+  try {
+    const conv = repos.getConversation(db, conversationId)
+    const project = conv && conv.projectId ? repos.getProject(db, conv.projectId) : null
+    return (project && project.path) || null
+  } catch {
+    return null
+  }
+}
+
+// 项目会话继承项目目录；独立会话使用公共默认目录，未配置时不自动授权主目录。
+function resolveAuthorizedDirs(db, conversationId, settings, workspacePath = null) {
+  const root = resolveProjectPath(db, conversationId) || settings?.agentWorkingDir
+  const dirs = typeof root === 'string' && root.trim() ? [root] : []
+  if (workspacePath) dirs.push(workspacePath)
+  return dirs
+}
+
+// 命令执行目录：会话所属项目目录 → 公共默认目录 → 用户主目录。
 function resolveWorkingDir(db, conversationId, settings) {
-  let projectId = null
-  if (conversationId) {
-    try {
-      const conv = repos.getConversation(db, conversationId)
-      projectId = conv && conv.projectId
-    } catch {
-      projectId = null
-    }
-  }
-  if (projectId) {
-    const project = repos.getProject(db, projectId)
-    if (project && project.path) return project.path
-  }
-  return (settings && settings.agentWorkingDir) || os.homedir()
+  return resolveProjectPath(db, conversationId) || settings?.agentWorkingDir || os.homedir()
 }
 
 async function withKeyRetry(db, provider, fn) {
@@ -1041,7 +1042,7 @@ async function launchQueuedRunInner(db, runId) {
   })
   const settings = repos.getAllSettings(db)
   const checkpoint = loadCheckpoint(db, runId)
-  const baseDirs = settings.agentAuthorizedDirs || []
+  const baseDirs = resolveAuthorizedDirs(db, conversationId, settings)
   const state = {
     ac: new AbortController(),
     stopped: false,
@@ -1369,10 +1370,7 @@ async function doAgentRun({
   const electron = require('electron')
   const worktreePath =
     workspaceInfo && workspaceInfo.mode === 'worktree' ? workspaceInfo.path : null
-  const authorizedDirs = [
-    ...(settings.agentAuthorizedDirs || []),
-    ...(worktreePath ? [worktreePath] : [])
-  ]
+  const authorizedDirs = resolveAuthorizedDirs(db, conversationId, settings, worktreePath)
   const mcpConfig = parseMcpServersDetailed(settings.agentMcpServers)
   reportMcpDiagnostics(mcpConfig.diagnostics)
   const ctx = {
@@ -2200,5 +2198,6 @@ module.exports = {
   listActiveRuns,
   summarize,
   resolveWorkingDir,
+  resolveAuthorizedDirs,
   resolveAgentParams
 }

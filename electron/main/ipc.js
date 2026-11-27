@@ -294,20 +294,22 @@ function registerIpc(ctx) {
   h('chat:searchMessages', (o) => repos.searchMessages(dbm.get(), o || {}))
   h('conversations:messages', (id) => repos.listMessages(dbm.get(), id).map(gateway.msgOut))
 
-  // 工作区文件：浏览 / 读取 / 保存，路径限制在项目工作目录与 Agent 授权目录内
+  // 工作区文件：浏览 / 读取 / 保存，路径限制在项目工作目录与公共默认目录内
   const workspaceRoots = () => {
     const db = dbm.get()
     const projects = repos.listProjects(db).map((p) => ({ id: p.id, name: p.name, path: p.path }))
-    const raw = repos.getSetting(db, 'agentAuthorizedDirs')
-    const extra = Array.isArray(raw) ? raw : []
-    return [
-      ...projects,
-      ...extra.map((p, i) => ({
-        id: 'dir-' + i,
-        name: pathMod.basename(String(p)) || String(p),
-        path: String(p)
-      }))
-    ]
+    const defaultDir = repos.getSetting(db, 'agentWorkingDir')
+    const extra =
+      typeof defaultDir === 'string' && defaultDir.trim()
+        ? [
+            {
+              id: 'dir-default',
+              name: pathMod.basename(defaultDir) || defaultDir,
+              path: defaultDir
+            }
+          ]
+        : []
+    return [...projects, ...extra]
   }
   const assertWorkspace = (target) => {
     const p = String(target || '')
@@ -318,7 +320,7 @@ function registerIpc(ctx) {
         p
       )
     ) {
-      throw new Error('路径不在项目工作区内：' + p)
+      throw new Error('路径不在项目工作区或公共默认目录内：' + p)
     }
     return p
   }

@@ -37,7 +37,7 @@ describe('resolveAgentParams 全局采样设置生效', () => {
 
   it('agent 相关设置项不应被误当成采样字段', () => {
     // 整包 settings 里含有大量非采样键，不能被读成 temperature/topP 等
-    const settings = { chatSampling: {}, agentAuthorizedDirs: ['C:\\work'], theme: 'dark' }
+    const settings = { chatSampling: {}, agentWorkingDir: 'C:\\work', theme: 'dark' }
     const p = resolveAgentParams(settings, null, provider, 'm1')
     expect(p.temperature).toBe(0.4)
     expect(p.topP).toBe(0.6)

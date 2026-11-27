@@ -5,13 +5,9 @@ import UiDialog from '../components/UiDialog.vue'
 import UiIcon from '../components/UiIcon.vue'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
-import { useChatStore } from '../stores/chat'
-import { useProjectsStore } from '../stores/projects'
 
 const settings = useSettingsStore()
 const ui = useUiStore()
-const chat = useChatStore()
-const projects = useProjectsStore()
 
 const sections = [
   { key: 'model', label: '模型服务' },
@@ -32,7 +28,7 @@ const section = computed({
 
 // ---------- 初始化同步（F09）：表单跟随 store 初始化完成再取值，避免默认值覆盖已存配置 ----------
 const hotkeys = ref({ quick: 'Alt+Space', selection: 'Alt+Q', capture: 'Alt+S' })
-const agentDirs = ref([])
+const defaultDir = ref('')
 const maxSteps = ref(15)
 const webSearchProvider = ref('auto')
 const tavilyApiKey = ref('')
@@ -67,7 +63,7 @@ function showMcpDiagnostics(result) {
 
 async function syncFromStore() {
   hotkeys.value = { ...settings.hotkeys }
-  agentDirs.value = uniqueAgentDirs(settings.settings.agentAuthorizedDirs)
+  defaultDir.value = String(settings.settings.agentWorkingDir || '')
   maxSteps.value = Number(settings.settings.agentMaxSteps) || 15
   webSearchProvider.value = settings.settings.webSearchProvider || 'auto'
   tavilyApiKey.value = settings.settings.tavilyApiKey || ''
@@ -394,108 +390,42 @@ async function saveHotkeys() {
   }
 }
 
-// ---------- 智能任务安全 ----------
-const savingAgentDirs = ref(false)
+// ---------- 智能任务目录 ----------
+const savingDefaultDir = ref(false)
 
-// 仅用于界面去重与状态提示；真实边界由主进程 guard 校验。
-function dirKey(value) {
-  const text = String(value || '')
-    .trim()
-    .replace(/\\/g, '/')
-  const prefix = text.startsWith('//')
-    ? '//'
-    : text.startsWith('/')
-      ? '/'
-      : /^[a-z]:/i.test(text)
-        ? text.slice(0, 2)
-        : ''
-  const parts = []
-  for (const part of text.slice(prefix.length).split('/')) {
-    if (!part || part === '.') continue
-    if (part === '..') {
-      if (parts.length && parts[parts.length - 1] !== '..') parts.pop()
-      else if (!prefix) parts.push(part)
-    } else parts.push(part)
-  }
-  return (prefix + parts.join('/')).toLowerCase()
-}
-function uniqueAgentDirs(dirs) {
-  const seen = new Set()
-  return (Array.isArray(dirs) ? dirs : []).filter((d) => {
-    const key = dirKey(d)
-    if (!key || seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-}
-
-// 与主进程 resolveWorkingDir 的项目优先级保持一致；都不配置时使用系统用户主目录。
-const currentWorkingDir = computed(() => {
-  const projectId = chat.activeConv && chat.activeConv.projectId
-  const project = projectId ? projects.byId(projectId) : null
-  return (project && project.path) || settings.settings.agentWorkingDir || ''
-})
-const workingDirLabel = computed(
-  () => currentWorkingDir.value || '系统用户主目录（未绑定项目，未配置 legacy 工作目录）'
-)
-const workingDirAuthorized = computed(() => {
-  const target = dirKey(currentWorkingDir.value)
-  return (
-    !!target &&
-    agentDirs.value.some((d) => {
-      const root = dirKey(d)
-      return target === root || target.startsWith(root + '/')
-    })
-  )
-})
-
-async function persistAgentDirs(next) {
-  if (savingAgentDirs.value) return false
-  const previous = [...agentDirs.value]
-  const previousSetting = settings.settings.agentAuthorizedDirs
-  const deduped = uniqueAgentDirs(next)
-  savingAgentDirs.value = true
-  agentDirs.value = deduped
+async function persistDefaultDir(next) {
+  if (savingDefaultDir.value) return false
+  const value = String(next || '').trim() || null
+  const previous = defaultDir.value
+  const previousSetting = settings.settings.agentWorkingDir
+  savingDefaultDir.value = true
+  defaultDir.value = value || ''
   try {
-    await settings.set('agentAuthorizedDirs', deduped)
+    await settings.set('agentWorkingDir', value)
+    ui.toast(value ? '公共默认目录已保存' : '已清除公共默认目录', 'success')
     return true
   } catch (e) {
-    agentDirs.value = previous
-    settings.settings.agentAuthorizedDirs = previousSetting
-    ui.toast('授权目录保存失败：' + String((e && e.message) || e), 'error')
+    defaultDir.value = previous
+    settings.settings.agentWorkingDir = previousSetting
+    ui.toast('默认目录保存失败：' + String((e && e.message) || e), 'error')
     return false
   } finally {
-    savingAgentDirs.value = false
+    savingDefaultDir.value = false
   }
 }
-async function addDir() {
-  if (savingAgentDirs.value) return
+
+async function pickDefaultDir() {
+  if (savingDefaultDir.value) return
   try {
     const dir = await window.api.dialog.pickDir()
-    if (!dir) return
-    if (uniqueAgentDirs([...agentDirs.value, dir]).length === agentDirs.value.length) {
-      ui.toast('该目录已在有效授权列表中', 'info')
-      return
-    }
-    await persistAgentDirs([...agentDirs.value, dir])
+    if (dir) await persistDefaultDir(dir)
   } catch (e) {
     ui.toast('选择目录失败：' + String((e && e.message) || e), 'error')
   }
 }
-async function authorizeWorkingDir() {
-  if (!currentWorkingDir.value) {
-    ui.toast('请先为当前会话绑定项目并配置工作目录', 'warn')
-    return
-  }
-  if (workingDirAuthorized.value) {
-    ui.toast('当前工作目录已在有效授权范围内', 'info')
-    return
-  }
-  await persistAgentDirs([...agentDirs.value, currentWorkingDir.value])
-}
-async function removeDir(d) {
-  const removed = await persistAgentDirs(agentDirs.value.filter((x) => dirKey(x) !== dirKey(d)))
-  if (removed) ui.toast('已移除授权目录', 'success')
+
+async function clearDefaultDir() {
+  await persistDefaultDir(null)
 }
 // 编辑即保存：普通字段直接落库
 function saveAgent() {
@@ -1413,72 +1343,47 @@ async function openLogFolder() {
             <div class="space-y-3 max-w-2xl">
               <div class="card p-4 space-y-3" data-testid="agent-directory-security">
                 <div>
-                  <span class="field-label">当前工作目录（仅用于 run_command，不自动授权）</span>
-                  <p class="mt-1 text-sm font-mono break-all" data-testid="agent-working-dir">
-                    {{ workingDirLabel }}
-                  </p>
-                  <p class="field-help mt-1">
-                    默认没有任何文件授权。工作目录不会因为绑定项目或打开设置而自动加入授权范围。
-                  </p>
-                </div>
-                <div class="flex items-center gap-3 flex-wrap">
-                  <button
-                    class="btn-secondary"
-                    :disabled="savingAgentDirs || workingDirAuthorized"
-                    data-testid="agent-authorize-working-dir"
-                    @click="authorizeWorkingDir"
-                  >
-                    授权当前工作目录
-                  </button>
-                  <span
-                    class="text-xs"
-                    :class="workingDirAuthorized ? 'text-ok-ink' : 'text-warn-ink'"
-                    data-testid="agent-working-dir-status"
-                  >
-                    {{ workingDirAuthorized ? '已在有效授权范围内' : '未授权文件读写' }}
-                  </span>
-                </div>
-                <div class="border-t border-line-subtle pt-3">
-                  <span class="field-label">有效授权目录（文件工具读写范围）</span>
-                  <div class="flex flex-wrap gap-1.5 mt-1.5" data-testid="agent-authorized-dirs">
+                  <span class="field-label">公共默认目录（独立会话）</span>
+                  <div class="mt-2 flex items-center gap-2 flex-wrap">
                     <span
-                      v-for="d in agentDirs"
-                      :key="d"
-                      class="inline-flex items-center gap-1 px-2 h-8 rounded-lg bg-subtle text-xs"
-                      data-testid="agent-authorized-dir"
+                      class="text-sm font-mono break-all flex-1 min-w-0"
+                      data-testid="agent-default-dir"
                     >
-                      <span class="truncate max-w-[300px]" :title="d">{{ d }}</span>
-                      <button
-                        class="icon-btn-sm !w-5 !h-5"
-                        :disabled="savingAgentDirs"
-                        :aria-label="'移除目录 ' + d"
-                        @click="removeDir(d)"
-                      >
-                        <UiIcon name="close" :size="12" />
-                      </button>
+                      {{ defaultDir || '未设置（独立会话无文件读写授权）' }}
                     </span>
                     <button
-                      class="btn-compact border border-dashed border-line-control"
-                      :disabled="savingAgentDirs"
-                      data-testid="agent-add-dir"
-                      @click="addDir"
+                      class="btn-secondary shrink-0"
+                      :disabled="savingDefaultDir"
+                      data-testid="agent-default-dir-pick"
+                      @click="pickDefaultDir"
                     >
-                      + 添加目录
+                      选择目录
                     </button>
-                    <span v-if="!agentDirs.length" class="text-xs text-warn-ink py-1">
-                      未授权任何目录
-                    </span>
+                    <button
+                      v-if="defaultDir"
+                      class="btn-compact shrink-0"
+                      :disabled="savingDefaultDir"
+                      data-testid="agent-default-dir-clear"
+                      @click="clearDefaultDir"
+                    >
+                      清除
+                    </button>
                   </div>
+                  <p class="field-help mt-2">
+                    未绑定项目的会话共用此目录，作为文件读写授权范围和命令工作目录。授权包含子目录；留空时不允许文件读写，命令在系统用户主目录执行。
+                  </p>
+                </div>
+                <div class="border-t border-line-subtle pt-3">
+                  <span class="field-label">项目会话授权目录</span>
                   <p class="field-help mt-1">
-                    授权包含子目录；保存失败会回滚。独立 Git
-                    工作区由任务系统单独加入，不属于当前工作目录的自动授权。
+                    在会话列表「项目」中添加的目录，自动成为该项目下所有会话的文件读写授权范围和命令工作目录，无需另行设置。
                   </p>
                 </div>
               </div>
               <div
                 class="max-w-2xl rounded-lg border border-warn/40 bg-warn-soft p-3 text-xs text-warn-ink"
               >
-                <strong>命令特权提示：</strong>run_command 不受上述目录 guard 限制，不属于文件沙箱；
+                <strong>命令特权提示：</strong>run_command 不受文件目录 guard 限制，不属于文件沙箱；
                 它以当前 Windows 用户权限在工作目录执行，仍需逐次确认，可访问授权目录之外的文件。
               </div>
               <div class="max-w-md">
@@ -1494,7 +1399,7 @@ async function openLogFolder() {
                   />
                 </label>
                 <p class="field-help mt-1">
-                  命令工作目录已移至会话页「项目」分组：每个项目可绑定独立目录，任务模式按会话所属项目执行命令。
+                  项目会话使用会话页「项目」中添加的目录；独立会话使用上方公共默认目录。均未配置时，命令在系统用户主目录执行。
                 </p>
               </div>
               <div class="max-w-2xl rounded-lg border border-line-subtle bg-panel p-3">

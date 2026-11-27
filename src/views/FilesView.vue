@@ -4,7 +4,7 @@ import UiIcon from '../components/UiIcon.vue'
 import { useUiStore } from '../stores/ui'
 
 // 工作区文件：左侧目录浏览，右侧纯文本编辑与保存。
-// 可访问范围由主进程限制在项目工作目录与 Agent 授权目录内。
+// 可访问范围由主进程限制在项目工作目录与公共默认目录内。
 const ui = useUiStore()
 const roots = ref([])
 const rootId = ref('')

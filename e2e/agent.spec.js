@@ -22,21 +22,23 @@ afterEach(async () => {
 })
 
 describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () => {
-  it('写文件任务：确认卡片允许后真实落盘，日志可回放', async () => {
+  it('项目会话写文件：无需另行授权即可真实落盘，日志可回放', async () => {
     const { electronApp, win, mock, consoleErrors } = ctx
     await setupProviderAndKey(win, mock.url, 'sk-good')
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-agent-'))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-agent-project-'))
     await patchOpenDialog(electronApp, dir)
-    await win.getByTestId('nav-settings').click()
-    // 设置拆为分组导航（F10）：先切到「智能任务」分组
-    await win.getByTestId('settings-section-agent').click()
-    await win.getByText('+ 添加目录').click()
-    await win.getByText(dir).waitFor({ timeout: 15000 })
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('project-add').click()
+    await win.getByTestId('project-name').fill('自动授权项目')
+    await win.getByTestId('project-worktree').uncheck()
+    await win.getByTestId('project-workspace-index').uncheck()
+    await win.getByTestId('project-pick').click()
+    await win.getByTestId('project-confirm').click()
+    await win.locator('[data-testid="project-item"] [data-testid="project-new-conv"]').click()
+    expect(await win.evaluate(() => window.api.settings.get('agentWorkingDir'))).toBeFalsy()
     mock.state.agentFile = path.join(dir, 'e2e-out.txt')
 
-    await win.getByTestId('nav-chat').click()
-    await win.getByTestId('new-conv').click()
     // 变更前确认：写入工具必须弹窗审批
     await win.getByTestId('agent-toggle').click()
     await win.getByRole('menuitemradio', { name: /变更前确认/ }).click()
@@ -71,9 +73,15 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     await patchOpenDialog(electronApp, dir)
     await win.getByTestId('nav-settings').click()
     await win.getByTestId('settings-section-agent').click()
-    await win.getByText('+ 添加目录').click()
-    await win.getByText(dir).waitFor({ timeout: 15000 })
+    await win.getByTestId('agent-default-dir-pick').click()
+    await win.waitForFunction(
+      (value) =>
+        document.querySelector('[data-testid="agent-default-dir"]')?.textContent.trim() === value,
+      dir
+    )
     mock.state.agentFile = path.join(dir, 'full-out.txt')
+    // 完全访问用例：写入后追加一条普通命令，验证免确认直接执行
+    mock.state.agentCommand = true
 
     await win.getByTestId('nav-chat').click()
     await win.getByTestId('new-conv').click()
@@ -87,10 +95,52 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     expect(await win.getByText('Agent 请求确认').count()).toBe(0)
     expect(fs.readFileSync(mock.state.agentFile, 'utf8')).toBe('E2E写入内容')
 
-    // 审计：确认来源记录为 permission:full（不是 user / session）
+    // 审计：写入与普通命令都记录 permission:full（命令未弹卡直接执行）
     await win.getByTestId('nav-agent').click()
     await win.getByTestId('agent-run').click()
-    await win.getByText('确认方式：permission:full').waitFor({ timeout: 15000 })
+    await win.getByText('确认方式：permission:full').first().waitFor({ timeout: 15000 })
+    expect(await win.getByText('确认方式：permission:full').count()).toBe(2)
+    await win.getByText('run_command').first().waitFor({ timeout: 15000 })
+
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('计划模式：写入直接拒绝、不弹确认卡并落审计', async () => {
+    const { electronApp, win, mock, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-agent-plan-'))
+    await patchOpenDialog(electronApp, dir)
+    await win.getByTestId('nav-settings').click()
+    await win.getByTestId('settings-section-agent').click()
+    await win.getByTestId('agent-default-dir-pick').click()
+    await win.waitForFunction(
+      (value) =>
+        document.querySelector('[data-testid="agent-default-dir"]')?.textContent.trim() === value,
+      dir
+    )
+    mock.state.agentFile = path.join(dir, 'plan-out.txt')
+
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('new-conv').click()
+    await win.getByTestId('agent-toggle').click()
+    await win.getByRole('menuitemradio', { name: /计划模式/ }).click()
+    await win.getByTestId('chat-input').fill('把结果写入文件')
+    await win.keyboard.press('Enter')
+
+    // 关键差异：不弹确认卡，写入被直接拒绝，文件不存在
+    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+    expect(await win.getByText('Agent 请求确认').count()).toBe(0)
+    expect(fs.existsSync(mock.state.agentFile)).toBe(false)
+
+    // 审计：拒绝调用记录 permission:plan，错误文案说明只做分析与规划
+    await win.getByTestId('nav-agent').click()
+    await win.getByTestId('agent-run').click()
+    await win.getByText('确认方式：permission:plan').first().waitFor({ timeout: 15000 })
+    await win.getByText('授权拒绝: 计划模式不允许产生副作用的操作').first().waitFor({
+      timeout: 15000
+    })
 
     expect(unexpectedErrors(consoleErrors)).toEqual([])
     fs.rmSync(dir, { recursive: true, force: true })

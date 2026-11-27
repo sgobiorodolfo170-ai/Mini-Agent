@@ -152,15 +152,20 @@ describe('端砚真实提供商全链路（docs/test-提供商.md）', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-real-agent-'))
     await patchOpenDialog(electronApp, dir)
     await win.getByTestId('nav-settings').click()
-    // 设置页分组导航：授权目录在「智能任务」分组内
+    // 独立会话使用「智能任务」中的公共默认目录
     await win.getByTestId('settings-section-agent').click()
-    await win.getByText('+ 添加目录').click()
-    await win.getByText(dir).waitFor({ timeout: 15000 })
+    await win.getByTestId('agent-default-dir-pick').click()
+    await win.waitForFunction(
+      (value) =>
+        document.querySelector('[data-testid="agent-default-dir"]')?.textContent.trim() === value,
+      dir
+    )
 
     const target = path.join(dir, 'real-e2e.txt')
     await win.getByTestId('nav-chat').click()
     await win.getByTestId('agent-toggle').click()
-    await win.getByRole('menuitemradio', { name: /自主模式/ }).click()
+    // 自主模式下写入免确认（落地方案 D2）；等确认卡已不可能出现，改在「变更前确认」下等卡
+    await win.getByRole('menuitemradio', { name: /变更前确认/ }).click()
     await win
       .getByTestId('chat-input')
       .fill(

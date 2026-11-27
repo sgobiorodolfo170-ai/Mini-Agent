@@ -1615,7 +1615,9 @@ function startBrowserResize(e) {
               选择目录
             </button>
           </div>
-          <p class="field-help mt-1">任务模式下，该项目内会话的命令将在此目录中执行</p>
+          <p class="field-help mt-1">
+            该项目内所有会话自动以该目录作为文件读写授权范围和命令工作目录，无需另行授权。
+          </p>
           <div class="mt-2 space-y-1.5 text-xs text-ink-secondary">
             <label class="flex items-center gap-2">
               <input
