@@ -409,10 +409,11 @@ describe('无会话时的权限模式记忆（落地方案 §5.7）', () => {
     await win.getByRole('menuitemradio', { name: /计划模式/ }).click()
     await win.getByTestId('chat-input').fill('先出计划再动手')
     await win.keyboard.press('Enter')
-    // 发送会自动建会话并完成任务；结束后模式 pill 仍显示计划模式（不再被默认值覆盖）
-    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+    // 发送会自动建会话并完成任务（本用例不设 agentFile，mock 像真实模型一样直接作答）；
+    // 结束后模式 pill 仍显示计划模式（不再被默认值覆盖）
+    await win.getByText('E2E模拟回复').waitFor({ timeout: 45000 })
     expect((await win.getByTestId('agent-toggle').innerText()).trim()).toContain('计划模式')
-    // 计划模式硬拒绝：不弹确认卡
+    // 不弹确认卡（计划模式的硬拒绝与审计见 agent.spec.js）
     expect(await win.getByText('Agent 请求确认').count()).toBe(0)
     expect(unexpectedErrors(ctx.consoleErrors)).toEqual([])
   })

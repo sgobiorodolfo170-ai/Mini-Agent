@@ -609,8 +609,23 @@ export function createMockServer() {
           ])
           return
         }
+        const kbUsed = msgs.some(
+          (m) => m.role === 'system' && m.content && m.content.includes('知识库检索结果')
+        )
+        const answer = kbUsed ? '根据知识库，答案是确定的 [1]。' : '你好！这是E2E模拟回复。'
+        const plainAnswer = () =>
+          sse(res, [
+            JSON.stringify({ choices: [{ index: 0, delta: { content: answer } }] }),
+            JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
+          ])
+        // 四级权限后所有消息都带 tools。只有用例显式设置 state.agentFile 时才模拟 write_file 调用，
+        // 否则像真实模型一样直接作答；判断放在回复时（recovery 用例在 agent.run 之后才设 agentFile）。
         if (body.tools && body.tools.length && !hasToolResult) {
-          const reply = () =>
+          const reply = () => {
+            if (!state.agentFile) {
+              plainAnswer()
+              return
+            }
             sse(res, [
               JSON.stringify({
                 choices: [
@@ -637,6 +652,7 @@ export function createMockServer() {
               }),
               JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })
             ])
+          }
           if (state.agentDelayMs) setTimeout(reply, state.agentDelayMs)
           else reply()
           return
@@ -679,14 +695,7 @@ export function createMockServer() {
           ])
           return
         }
-        const kbUsed = msgs.some(
-          (m) => m.role === 'system' && m.content && m.content.includes('知识库检索结果')
-        )
-        const answer = kbUsed ? '根据知识库，答案是确定的 [1]。' : '你好！这是E2E模拟回复。'
-        sse(res, [
-          JSON.stringify({ choices: [{ index: 0, delta: { content: answer } }] }),
-          JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
-        ])
+        plainAnswer()
         return
       }
       res.writeHead(404)

@@ -58,7 +58,8 @@ describe('对话全链路（真实 UI → IPC → 网关 → mock 模型服务�
     await startChat(win, '一个很长的回答')
     await win.getByText('停止', { exact: true }).waitFor({ timeout: 20000 })
     await win.getByText('停止', { exact: true }).click()
-    await win.getByText('已停止').waitFor({ timeout: 20000 })
+    // 任务以 agent.run 执行，agent-run 卡片也有「已停止」徽标：限定在聊天主区
+    await win.getByTestId('chat-main').getByText('已停止').waitFor({ timeout: 20000 })
     await win.getByText('部分回答').waitFor({ timeout: 10000 })
 
     mock.state.mode = 'normal'

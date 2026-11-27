@@ -16,7 +16,8 @@ describe('应用基础', () => {
   it('启动：主窗口渲染导航与输入区，无控制台错误', async () => {
     await ctx.win.getByTestId('nav-chat').waitFor({ timeout: 15000 })
     await ctx.win.getByTestId('new-conv').waitFor()
-    await ctx.win.getByPlaceholder('输入“/”使用技能').waitFor()
+    // 四级权限后所有消息都是任务（chat.agentMode 恒 true），占位符为任务后续输入文案
+    await ctx.win.getByPlaceholder('提出后续修改要求').waitFor()
     expect(unexpectedErrors(ctx.consoleErrors)).toEqual([])
   })
 

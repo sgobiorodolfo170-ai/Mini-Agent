@@ -10,7 +10,8 @@ import {
   unexpectedErrors
 } from './helpers'
 
-const INPUT = '输入“/”使用技能'
+// 四级权限后所有消息都是任务（chat.agentMode 恒 true），输入区为任务后续输入文案
+const INPUT = '提出后续修改要求'
 
 let ctx
 
