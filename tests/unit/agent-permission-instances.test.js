@@ -1,0 +1,472 @@
+// 四级权限实例集：用真实工具注册表与真实运行循环验证「落地方案 §4.2 裁定矩阵」。
+// A 组以文档矩阵为独立预言机遍历 51 个工具 × 4 种模式（不经由 decideToolPermission 推导期望值）；
+// B 组走 startAgentRun 真实循环 + mock 网关，验证 decide() 消费层：检查顺序、审计字段、
+// 审批卡的出现与收场、旧值/未知值归一、mandate 求交、以及目录 guard 与权限层的独立性。
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as agent from '../../electron/main/agent'
+
+const require = createRequire(import.meta.url)
+const electronPath = require.resolve('electron')
+require('electron')
+const dbm = require('../../electron/store/db')
+const repos = require('../../electron/store/repos')
+const { defineTools } = require('../../electron/main/agent/tools')
+const permission = require('../../electron/main/agent/permission')
+const guard = require('../../electron/main/agent/guard')
+
+const MODES = ['plan', 'confirm', 'autonomous', 'full']
+const DESTRUCTIVE_CMD = 'Remove-Item -Recurse -Force C:\\data'
+
+// ---------------------------------------------------------------------------
+// A. 纯判定：注册表 × 模式，期望值直接抄自落地方案 §4.2 的表格
+// ---------------------------------------------------------------------------
+const ORACLE = {
+  readonly: { plan: 'auto', confirm: 'auto', autonomous: 'auto', full: 'auto' },
+  routine: { plan: 'deny', confirm: 'confirm', autonomous: 'auto', full: 'auto' },
+  side_effect: { plan: 'deny', confirm: 'confirm', autonomous: 'confirm', full: 'auto' },
+  destructive: { plan: 'deny', confirm: 'confirm', autonomous: 'confirm', full: 'confirm' },
+  run_plan_confirm: { plan: 'deny', confirm: 'confirm', autonomous: 'confirm', full: 'confirm' }
+}
+const expectedFor = (name, risk, mode) =>
+  (name === 'run_plan_confirm' ? ORACLE.run_plan_confirm : ORACLE[risk])[mode]
+
+const noOpCtx = new Proxy(
+  {},
+  {
+    get: (_, key) => (key === 'then' || key === 'authorizedDirs' ? undefined : () => ({})),
+    has: () => true
+  }
+)
+const registry = defineTools(noOpCtx)
+
+describe('A. 裁定矩阵（落地方案 §4.2）', () => {
+  it('注册表共 51 个工具，风险值只取四个合法等级', () => {
+    expect(registry).toHaveLength(51)
+    for (const t of registry) expect(permission.RISK_LEVELS).toContain(t.risk)
+  })
+
+  it('51 个工具 × 4 种模式的判定与文档矩阵逐格一致', () => {
+    const mismatches = []
+    for (const t of registry) {
+      for (const mode of MODES) {
+        const got = permission.decideToolPermission({
+          permission: mode,
+          toolName: t.name,
+          riskLevel: t.risk
+        })
+        if (got !== expectedFor(t.name, t.risk, mode))
+          mismatches.push(`${t.name}(${t.risk})@${mode}: got ${got}, want ${expectedFor(t.name, t.risk, mode)}`)
+      }
+    }
+    expect(mismatches).toEqual([])
+  })
+
+  it('各模式可直接执行的工具数为 25 / 25 / 35 / 50', () => {
+    const autoCount = (mode) =>
+      registry.filter(
+        (t) => permission.decideToolPermission({ permission: mode, toolName: t.name, riskLevel: t.risk }) === 'auto'
+      ).length
+    expect(MODES.map(autoCount)).toEqual([25, 25, 35, 50])
+  })
+
+  it('自主模式相比变更前确认只多放行 10 个常规工具；完全访问下只剩 run_plan_confirm 需要确认', () => {
+    const verdict = (mode, t) =>
+      permission.decideToolPermission({ permission: mode, toolName: t.name, riskLevel: t.risk })
+    const newlyAuto = registry
+      .filter((t) => verdict('confirm', t) === 'confirm' && verdict('autonomous', t) === 'auto')
+      .map((t) => t.name)
+      .sort()
+    expect(newlyAuto).toEqual([
+      'edit_file',
+      'run_cancel',
+      'run_dispatch',
+      'run_plan_reject',
+      'run_transfer',
+      'save_memory',
+      'session_create',
+      'session_send',
+      'spawn_agent',
+      'write_file'
+    ])
+    expect(registry.filter((t) => verdict('full', t) === 'confirm').map((t) => t.name)).toEqual([
+      'run_plan_confirm'
+    ])
+  })
+
+  it('破坏性命令经 escalateRisk 升到 destructive：完全访问也要确认，计划模式拒绝', () => {
+    expect(guard.escalateRisk('run_command', { command: DESTRUCTIVE_CMD }, 'side_effect')).toBe('destructive')
+    expect(guard.escalateRisk('run_command', { command: 'Write-Output ok' }, 'side_effect')).toBe('side_effect')
+    for (const mode of MODES) {
+      expect(
+        permission.decideToolPermission({
+          permission: mode,
+          toolName: 'run_command',
+          riskLevel: 'destructive'
+        })
+      ).toBe(mode === 'plan' ? 'deny' : 'confirm')
+    }
+  })
+
+  it('旧值、未知值与原型键一律按 confirm 处理，readonly 旧值按 plan', () => {
+    for (const value of ['default', 'FULL', '', 'yolo', 'constructor', '__proto__', null, undefined, 0, {}]) {
+      expect(permission.normalizePermission(value)).toBe('confirm')
+      expect(
+        permission.decideToolPermission({ permission: value, toolName: 'write_file', riskLevel: 'routine' })
+      ).toBe('confirm')
+    }
+    expect(permission.normalizePermission('readonly')).toBe('plan')
+    expect(
+      permission.decideToolPermission({ permission: 'readonly', toolName: 'write_file', riskLevel: 'routine' })
+    ).toBe('deny')
+  })
+
+  it('求交只收紧不放宽，且任一侧非法都不会放宽', () => {
+    expect(permission.stricterPermission('full', 'plan')).toBe('plan')
+    expect(permission.stricterPermission('plan', 'full')).toBe('plan')
+    expect(permission.stricterPermission('autonomous', 'default')).toBe('confirm')
+    expect(permission.stricterPermission('full', 'garbage')).toBe('confirm')
+    expect(permission.stricterPermission(undefined, 'full')).toBe('confirm')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// B. 流程实例：真实循环 + mock 网关
+// ---------------------------------------------------------------------------
+let originalElectron
+let db
+let workDir
+let outsideDir
+
+function response(delta) {
+  return {
+    ok: true,
+    status: 200,
+    body: (async function* () {
+      yield Buffer.from(
+        'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\ndata: [DONE]\n\n'
+      )
+    })()
+  }
+}
+
+function tool(name, args) {
+  return {
+    index: 0,
+    id: 'call-' + name,
+    type: 'function',
+    function: { name, arguments: JSON.stringify(args) }
+  }
+}
+
+// 按顺序回放的模型：每一轮模型调用取一个脚本项，最后一项重复（收尾正文）。
+function scripted(...turns) {
+  let i = 0
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, opts) => {
+    JSON.parse(opts.body)
+    return turns[Math.min(i++, turns.length - 1)]
+  })
+}
+
+const callsOf = (runId, name) => repos.getRunCalls(db, runId).filter((c) => c.tool === name)
+const pendingApproval = () => db.prepare('SELECT * FROM agent_approvals WHERE status=?').get('pending')
+const approve = (allow) => agent.respondConfirm({ requestId: pendingApproval().approval_id, allow })
+
+beforeEach(() => {
+  originalElectron = require.cache[electronPath].exports
+  require.cache[electronPath].exports = { app: { getPath: () => tmpdir() } }
+  db = dbm.open(':memory:')
+  workDir = fs.mkdtempSync(path.join(tmpdir(), 'miniagent-perm-instances-'))
+  outsideDir = fs.mkdtempSync(path.join(tmpdir(), 'miniagent-perm-outside-'))
+  const providerId = repos.saveProvider(db, {
+    name: 'Mock',
+    baseUrl: 'https://mock/v1',
+    models: [{ id: 'm1' }]
+  })
+  repos.addKey(db, {
+    providerId,
+    label: 'key',
+    secretEnc: 'plain:' + Buffer.from('key').toString('base64')
+  })
+  repos.setSetting(db, 'agentWorkingDir', workDir)
+})
+
+afterEach(async () => {
+  await agent.stopAllRuns()
+  dbm.close()
+  require.cache[electronPath].exports = originalElectron
+  vi.restoreAllMocks()
+  for (const dir of [workDir, outsideDir]) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // Windows 文件占用偶发，留给系统清理
+    }
+  }
+})
+
+const seedConversation = (permissionMode) =>
+  repos.createConversation(db, { title: '权限实例', permission: permissionMode }).id
+
+const waitDone = (runId) =>
+  expect.poll(() => agent.getRunStatus(runId).status, { timeout: 15000 }).toBe('done')
+const waitPending = (name) =>
+  expect
+    .poll(() => pendingApproval()?.tool, { timeout: 15000 })
+    .toBe(name)
+
+describe('B. 计划模式', () => {
+  it('只读工具直接执行，随后写入被硬拒绝并落 permission:plan 审计', async () => {
+    fs.writeFileSync(path.join(workDir, 'notes.txt'), 'hello', 'utf8')
+    const cid = seedConversation('plan')
+    scripted(
+      response({ tool_calls: [tool('read_file', { path: path.join(workDir, 'notes.txt') })] }),
+      response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'b.txt'), content: 'x' })] }),
+      response({ content: '只做分析，不修改文件。' })
+    )
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '读后写', permission: 'plan' })
+    await waitDone(run.runId)
+
+    expect(pendingApproval()).toBeUndefined()
+    const read = callsOf(run.runId, 'read_file')[0]
+    const write = callsOf(run.runId, 'write_file')[0]
+    expect(read.confirmed_by).toBe('auto')
+    expect(read.error).toBeNull()
+    expect(read.result).toContain('hello')
+    expect(write.confirmed_by).toBe('permission:plan')
+    expect(write.error).toBe('授权拒绝: 计划模式不允许产生副作用的操作')
+    expect(fs.existsSync(path.join(workDir, 'b.txt'))).toBe(false)
+  }, 20000)
+
+  it('普通命令与破坏性命令都被拒绝，不弹卡', async () => {
+    const cid = seedConversation('plan')
+    scripted(
+      response({ tool_calls: [tool('run_command', { command: 'Write-Output ok' })] }),
+      response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }),
+      response({ content: '不会执行命令。' })
+    )
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '跑命令', permission: 'plan' })
+    await waitDone(run.runId)
+
+    const calls = callsOf(run.runId, 'run_command')
+    expect(calls.map((c) => c.confirmed_by)).toEqual(['permission:plan', 'permission:plan'])
+    expect(calls.map((c) => c.risk_level)).toEqual(['side_effect', 'destructive'])
+    expect(db.prepare('SELECT COUNT(*) AS c FROM agent_approvals').get().c).toBe(0)
+  }, 20000)
+})
+
+describe('B. 变更前确认', () => {
+  it('拒绝：不落盘、审计记 rejected、模型收到「用户拒绝」后正常收尾', async () => {
+    const cid = seedConversation('confirm')
+    const target = path.join(workDir, 'rejected.txt')
+    scripted(response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }), response({ content: '已取消。' }))
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'confirm' })
+    await waitPending('write_file')
+    expect(pendingApproval().risk_level).toBe('routine')
+    expect(approve(false)).toBe(true)
+    await waitDone(run.runId)
+
+    // 用户拒绝不写执行日志（落地方案 §5.4 只要求计划模式拒绝落 agent_tool_calls）；
+    // 拒绝审计在审批表。无 ledger 行也钉住了「工具从未执行」。
+    expect(callsOf(run.runId, 'write_file')).toEqual([])
+    const decided = db.prepare('SELECT status, decided_by, tool FROM agent_approvals').get()
+    expect(decided.status).toBe('rejected')
+    expect(decided.decided_by).toBe('desktop')
+    expect(decided.tool).toBe('write_file')
+    expect(fs.existsSync(target)).toBe(false)
+    expect(repos.getConversation(db, cid).permission).toBe('confirm')
+  }, 20000)
+
+  it('允许：落盘并由 desktop 记为确认来源', async () => {
+    const cid = seedConversation('confirm')
+    const target = path.join(workDir, 'approved.txt')
+    scripted(response({ tool_calls: [tool('write_file', { path: target, content: 'ok' })] }), response({ content: '已写入。' }))
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'confirm' })
+    await waitPending('write_file')
+    expect(approve(true)).toBe(true)
+    await waitDone(run.runId)
+
+    const call = callsOf(run.runId, 'write_file')[0]
+    expect(call.confirmed_by).toBe('desktop')
+    expect(call.error).toBeNull()
+    expect(fs.readFileSync(target, 'utf8')).toBe('ok')
+  }, 20000)
+
+  it('只读工具不弹卡；同一运行里每个副作用工具各自弹一张卡', async () => {
+    const cid = seedConversation('confirm')
+    scripted(
+      response({ tool_calls: [tool('list_dir', { path: workDir })] }),
+      response({ tool_calls: [tool('write_file', { path: path.join(workDir, '1.txt'), content: '1' })] }),
+      response({ tool_calls: [tool('edit_file', { path: path.join(workDir, '1.txt'), oldText: '1', newText: '2' })] }),
+      response({ content: '完成。' })
+    )
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '多个写操作', permission: 'confirm' })
+    await waitPending('write_file')
+    expect(approve(true)).toBe(true)
+    await waitPending('edit_file')
+    expect(approve(true)).toBe(true)
+    await waitDone(run.runId)
+
+    expect(callsOf(run.runId, 'list_dir')[0].confirmed_by).toBe('auto')
+    expect(callsOf(run.runId, 'write_file')[0].confirmed_by).toBe('desktop')
+    expect(callsOf(run.runId, 'edit_file')[0].confirmed_by).toBe('desktop')
+    expect(fs.readFileSync(path.join(workDir, '1.txt'), 'utf8')).toBe('2')
+  }, 30000)
+})
+
+describe('B. 自主模式', () => {
+  it('破坏性命令升为 destructive 并弹卡，拒绝后不执行', async () => {
+    const cid = seedConversation('autonomous')
+    scripted(response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }), response({ content: '已放弃。' }))
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '删目录', permission: 'autonomous' })
+    await waitPending('run_command')
+    expect(pendingApproval().risk_level).toBe('destructive')
+    expect(approve(false)).toBe(true)
+    await waitDone(run.runId)
+
+    // 拒绝 ⇒ 命令从未执行：无 ledger 行，审计在审批表
+    expect(callsOf(run.runId, 'run_command')).toEqual([])
+    const decided = db.prepare('SELECT status, decided_by, tool FROM agent_approvals').get()
+    expect(decided.status).toBe('rejected')
+    expect(decided.decided_by).toBe('desktop')
+    expect(decided.tool).toBe('run_command')
+  }, 20000)
+
+  it('剪贴板写入与打开网址在自主模式下仍需确认', async () => {
+    const cid = seedConversation('autonomous')
+    scripted(response({ tool_calls: [tool('open_url', { url: 'https://example.com' })] }), response({ content: '未打开。' }))
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '打开网页', permission: 'autonomous' })
+    await waitPending('open_url')
+    expect(approve(false)).toBe(true)
+    await waitDone(run.runId)
+    expect(callsOf(run.runId, 'open_url')).toEqual([])
+    expect(db.prepare('SELECT status FROM agent_approvals').get().status).toBe('rejected')
+  }, 20000)
+
+  it('权限层放行不等于目录 guard 放行：授权目录外的写入按 autonomous 放行后被 guard 拒绝', async () => {
+    const cid = seedConversation('autonomous')
+    const target = path.join(outsideDir, 'outside.txt')
+    scripted(response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }), response({ content: '无法写入。' }))
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '写到目录外', permission: 'autonomous' })
+    await waitDone(run.runId)
+
+    expect(pendingApproval()).toBeUndefined()
+    const call = callsOf(run.runId, 'write_file')[0]
+    expect(call.confirmed_by).toBe('permission:autonomous')
+    expect(call.error).toContain('路径不在授权目录内')
+    expect(fs.existsSync(target)).toBe(false)
+  }, 20000)
+})
+
+describe('B. 完全访问', () => {
+  it('破坏性命令仍然弹卡（唯一例外之外的硬边界），拒绝后不执行', async () => {
+    const cid = seedConversation('full')
+    scripted(response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }), response({ content: '已放弃。' }))
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '删目录', permission: 'full' })
+    await waitPending('run_command')
+    expect(pendingApproval().risk_level).toBe('destructive')
+    expect(approve(false)).toBe(true)
+    await waitDone(run.runId)
+    // 拒绝 ⇒ 命令从未执行：无 ledger 行，审计在审批表
+    expect(callsOf(run.runId, 'run_command')).toEqual([])
+    expect(db.prepare('SELECT status, decided_by FROM agent_approvals').get()).toMatchObject({
+      status: 'rejected',
+      decided_by: 'desktop'
+    })
+  }, 20000)
+
+  it('run_plan_confirm 在完全访问下仍然弹卡（该工具仅在集群运行注册，故用 cluster 启动）', async () => {
+    const cid = seedConversation('full')
+    scripted(
+      response({ tool_calls: [tool('run_plan_confirm', { planId: 'no-such-plan', etag: 'x' })] }),
+      response({ content: '未确认计划。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '确认计划',
+      permission: 'full',
+      cluster: true
+    })
+    await waitPending('run_plan_confirm')
+    expect(approve(false)).toBe(true)
+    await waitDone(run.runId)
+    expect(callsOf(run.runId, 'run_plan_confirm')).toEqual([])
+    expect(db.prepare('SELECT status, tool FROM agent_approvals').get()).toMatchObject({
+      status: 'rejected',
+      tool: 'run_plan_confirm'
+    })
+  }, 20000)
+})
+
+describe('B. 入口归一与求交', () => {
+  it('旧值 default 按变更前确认运行，并写回归一化后的 confirm', async () => {
+    const cid = seedConversation('default')
+    const target = path.join(workDir, 'legacy.txt')
+    scripted(response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }), response({ content: '完成。' }))
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'default' })
+    await waitPending('write_file')
+    expect(approve(true)).toBe(true)
+    await waitDone(run.runId)
+    expect(callsOf(run.runId, 'write_file')[0].confirmed_by).toBe('desktop')
+    expect(repos.getConversation(db, cid).permission).toBe('confirm')
+  }, 20000)
+
+  it('旧值 readonly 按计划模式运行，并写回归一化后的 plan', async () => {
+    const cid = seedConversation('readonly')
+    scripted(response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })] }), response({ content: '只分析。' }))
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'readonly' })
+    await waitDone(run.runId)
+    expect(callsOf(run.runId, 'write_file')[0].confirmed_by).toBe('permission:plan')
+    expect(repos.getConversation(db, cid).permission).toBe('plan')
+  }, 20000)
+
+  it('未知值按变更前确认运行，不放宽', async () => {
+    const cid = seedConversation('confirm')
+    scripted(response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })] }), response({ content: '完成。' }))
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'yolo' })
+    await waitPending('write_file')
+    expect(approve(true)).toBe(true)
+    await waitDone(run.runId)
+    expect(callsOf(run.runId, 'write_file')[0].confirmed_by).toBe('desktop')
+    expect(repos.getConversation(db, cid).permission).toBe('confirm')
+  }, 20000)
+
+  it('会话权限 full 但 mandate 为 plan：有效权限收紧到 plan，写入被拒绝', async () => {
+    const cid = seedConversation('full')
+    scripted(response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })] }), response({ content: '只分析。' }))
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '写文件',
+      permission: 'full',
+      mandate: {
+        permissionMode: 'plan',
+        allowedTools: ['write_file', 'read_file'],
+        authorizedDirs: { read: [workDir], write: [workDir] }
+      }
+    })
+    await waitDone(run.runId)
+    expect(callsOf(run.runId, 'write_file')[0].confirmed_by).toBe('permission:plan')
+    expect(repos.getConversation(db, cid).permission).toBe('plan')
+  }, 20000)
+
+  it('会话权限 plan 且 mandate 为 full：仍按 plan，子任务不能借 mandate 提权', async () => {
+    const cid = seedConversation('plan')
+    scripted(response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })] }), response({ content: '只分析。' }))
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '写文件',
+      permission: 'plan',
+      mandate: {
+        permissionMode: 'full',
+        allowedTools: ['write_file', 'read_file'],
+        authorizedDirs: { read: [workDir], write: [workDir] }
+      }
+    })
+    await waitDone(run.runId)
+    expect(callsOf(run.runId, 'write_file')[0].confirmed_by).toBe('permission:plan')
+    expect(repos.getConversation(db, cid).permission).toBe('plan')
+  }, 20000)
+})

@@ -145,4 +145,39 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     expect(unexpectedErrors(consoleErrors)).toEqual([])
     fs.rmSync(dir, { recursive: true, force: true })
   })
+
+  it('变更前确认：拒绝后不落盘，任务正常收尾', async () => {
+    const { electronApp, win, mock, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-agent-reject-'))
+    await patchOpenDialog(electronApp, dir)
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('project-add').click()
+    await win.getByTestId('project-name').fill('拒绝确认项目')
+    await win.getByTestId('project-worktree').uncheck()
+    await win.getByTestId('project-workspace-index').uncheck()
+    await win.getByTestId('project-pick').click()
+    await win.getByTestId('project-confirm').click()
+    await win.locator('[data-testid="project-item"] [data-testid="project-new-conv"]').click()
+    mock.state.agentFile = path.join(dir, 'reject-out.txt')
+
+    await win.getByTestId('agent-toggle').click()
+    await win.getByRole('menuitemradio', { name: /变更前确认/ }).click()
+    await win.getByTestId('chat-input').fill('把结果写入文件')
+    await win.keyboard.press('Enter')
+
+    // 卡片出现：工具名与风险徽标（routine → 常规变更），点「拒绝」
+    await win.getByText('Agent 请求确认（待处理 1）').waitFor({ timeout: 45000 })
+    await win.getByText('write_file').first().waitFor({ timeout: 10000 })
+    await win.getByText('常规变更').first().waitFor({ timeout: 10000 })
+    await win.getByRole('button', { name: '拒绝', exact: true }).click()
+
+    // 拒绝后运行照常收尾（mock 罐头回复），但文件从未落盘
+    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+    expect(fs.existsSync(mock.state.agentFile)).toBe(false)
+
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
 })

@@ -57,7 +57,9 @@ function createDraft(
 }
 
 function getPlan(db, planId) {
-  return planView(db.prepare('SELECT * FROM cluster_plans WHERE id=?').get(planId))
+  // 计划可能不存在（模型传入错误的 planId）：返回 null，由调用方决定 NOT_FOUND 或忽略。
+  const row = db.prepare('SELECT * FROM cluster_plans WHERE id=?').get(planId)
+  return row ? planView(row) : null
 }
 
 function listPlans(db, parentRunId) {
