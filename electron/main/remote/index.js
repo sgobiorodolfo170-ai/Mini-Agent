@@ -83,7 +83,9 @@ class RemoteControlManager {
       port: 37651,
       transport: 'tls',
       error: null,
-      fingerprint: null
+      fingerprint: null,
+      networkProfile: null,
+      firewallHint: null
     }
     this.rate = new Map()
     this.lastTicket = null
@@ -155,13 +157,11 @@ class RemoteControlManager {
     if (transport !== 'tls' && !allowPlain)
       throw new Error('明文模式必须在桌面端明确确认风险后开启')
     if (transport !== 'tls' && transport !== 'restricted_plain') throw new Error('不支持的传输模式')
-    // Windows 专用网络配置文件校验：公用网络下不开放监听
+    // 2026-11-27 放开公共网络：Windows 网络配置文件（专用/公用/域）只记录展示、不再
+    // 阻断监听；安全边界仍由 TLS、一次性配对、设备角色与逐次确认机制承担。
+    let networkProfile = null
     if (process.platform === 'win32' && bindHost !== '127.0.0.1') {
-      const profile = currentNetworkProfile()
-      if (profile && profile.toLowerCase() !== 'private')
-        throw new Error(
-          `当前 Windows 网络配置文件为 ${profile}，请切换为“专用网络”后再开启远程控制`
-        )
+      networkProfile = currentNetworkProfile()
     }
     let https = null
     let fingerprint = null
@@ -383,13 +383,24 @@ class RemoteControlManager {
       app.get('/', async () => ({ name: 'Mini Agent Remote', status: 'mobile_not_built' }))
     }
     await app.listen({ host: bindHost, port: Number(port) })
+    // 公共网络开放后尽力配置防火墙入站规则（需管理员；失败不阻断启动，面板提示）。
+    let firewallHint = null
+    if (process.platform === 'win32') {
+      try {
+        RemoteControlManager.ensureWindowsFirewall(app.server.address().port)
+      } catch (e) {
+        firewallHint = `未能自动配置防火墙入站规则：${String(e.message || e).slice(0, 140)}。手机连不上时请以管理员身份运行一次，或在 Windows 防火墙手动放行该端口（含公用网络）。`
+      }
+    }
     this.state = {
       status: 'ready',
       host: bindHost,
       port: app.server.address().port,
       transport,
       error: null,
-      fingerprint
+      fingerprint,
+      networkProfile,
+      firewallHint
     }
     this.setupWebSocket(app)
     this.unsubscribe = this.events.subscribe((e) => this.broadcastEvent(e))
@@ -579,20 +590,36 @@ class RemoteControlManager {
     if (process.platform !== 'win32') return { supported: false }
     const exe = path.resolve(process.execPath)
     const rule = 'Mini Agent Remote Control'
-    execFileSync('netsh', [
-      'advfirewall',
-      'firewall',
-      'add',
-      'rule',
-      `name=${rule}`,
-      'dir=in',
-      'action=allow',
-      'protocol=TCP',
-      `localport=${port}`,
-      'profile=private',
-      'remoteip=localsubnet',
-      `program=${exe}`
-    ])
+    // 幂等：先删同名旧规则（无规则时报错，忽略），再新增。
+    try {
+      execFileSync(
+        'netsh',
+        ['advfirewall', 'firewall', 'delete', 'rule', `name=${rule}`],
+        { timeout: 8000, windowsHide: true }
+      )
+    } catch {
+      /* 无旧规则时忽略 */
+    }
+    // profile=any 覆盖专用/公用/域三类网络配置文件（2026-11-27 放开公共网络）；
+    // remoteip=localsubnet 仍限制在同一子网，避免暴露到任意来源。
+    execFileSync(
+      'netsh',
+      [
+        'advfirewall',
+        'firewall',
+        'add',
+        'rule',
+        `name=${rule}`,
+        'dir=in',
+        'action=allow',
+        'protocol=TCP',
+        `localport=${port}`,
+        'profile=any',
+        'remoteip=localsubnet',
+        `program=${exe}`
+      ],
+      { timeout: 8000, windowsHide: true }
+    )
     return { supported: true, rule, port }
   }
 }

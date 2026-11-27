@@ -8,6 +8,8 @@ export const useRemoteStore = defineStore('remote', {
     transport: 'tls',
     fingerprint: '',
     error: null,
+    networkProfile: null,
+    firewallHint: null,
     networkInterfaces: [],
     devices: [],
     pairings: [],

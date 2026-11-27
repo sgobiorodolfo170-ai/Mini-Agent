@@ -19,6 +19,15 @@ onMounted(async () => {
 })
 
 const hasPlain = computed(() => remote.transport === 'restricted_plain')
+const profileText = computed(() => {
+  const p = remote.networkProfile
+  if (!p) return ''
+  const key = String(p).toLowerCase()
+  if (key === 'private') return '专用网络'
+  if (key === 'public') return '公用网络'
+  if (key === 'domainauthenticated') return '域网络'
+  return String(p)
+})
 
 async function toggle() {
   try {
@@ -138,6 +147,12 @@ async function changeRole(d, role) {
         当前为明文兼容模式，仅支持普通消息，高危操作已禁用。
       </p>
       <p v-if="remote.error" class="text-xs text-bad m-0">{{ remote.error }}</p>
+      <p v-if="remote.running && profileText" class="text-xs text-ink-muted m-0">
+        当前网络：{{ profileText }}（公共网络已允许远程控制）
+      </p>
+      <p v-if="remote.running && remote.firewallHint" class="text-xs text-warn m-0">
+        {{ remote.firewallHint }}
+      </p>
     </section>
 
     <!-- 数据同步 -->
