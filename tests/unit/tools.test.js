@@ -695,14 +695,87 @@ describe('会话管理工具（session_*）', () => {
     )
   })
 
-  it('会话类工具不低于只读风险等级（写操作需确认）', () => {
+  it('会话类工具：编排入常规档，查询保持只读（落地方案 §4.1）', () => {
     const w = defineTools(ctx)
     const byName = Object.fromEntries(w.map((t) => [t.name, t]))
-    expect(byName.session_create.risk).toBe('side_effect')
-    expect(byName.session_send.risk).toBe('side_effect')
+    expect(byName.session_create.risk).toBe('routine')
+    expect(byName.session_send.risk).toBe('routine')
     expect(byName.session_status.risk).toBe('readonly')
     expect(byName.session_result.risk).toBe('readonly')
     expect(byName.session_list.risk).toBe('readonly')
     expect(byName.session_wait.risk).toBe('readonly')
+  })
+
+  it('全量工具风险级快照：新增工具必须显式归类（落地方案 §4.1）', () => {
+    const noop = async () => ({})
+    const full = defineTools({
+      ...ctx,
+      runDispatch: noop,
+      runPlan: noop,
+      runPlanConfirm: noop,
+      runPlanReject: noop,
+      runTransfer: noop,
+      runWait: noop,
+      runStatus: noop,
+      runResult: noop,
+      runCancel: noop
+    })
+    expect(full).toHaveLength(51)
+    expect(Object.fromEntries(full.map((t) => [t.name, t.risk]))).toEqual({
+      // 只读（25）
+      list_dir: 'readonly',
+      read_file: 'readonly',
+      search_files: 'readonly',
+      grep_files: 'readonly',
+      web_fetch: 'readonly',
+      web_search: 'readonly',
+      update_todo: 'readonly',
+      search_workspace_index: 'readonly',
+      browser_snapshot: 'readonly',
+      browser_wait: 'readonly',
+      browser_scroll: 'readonly',
+      browser_screenshot: 'readonly',
+      browser_tabs: 'readonly',
+      computer_list_windows: 'readonly',
+      computer_snapshot: 'readonly',
+      computer_capture: 'readonly',
+      session_status: 'readonly',
+      session_wait: 'readonly',
+      session_result: 'readonly',
+      session_list: 'readonly',
+      run_plan: 'readonly',
+      run_wait: 'readonly',
+      run_status: 'readonly',
+      run_result: 'readonly',
+      mcp_list_tools: 'readonly',
+      // 常规操作（10）
+      write_file: 'routine',
+      edit_file: 'routine',
+      save_memory: 'routine',
+      spawn_agent: 'routine',
+      run_dispatch: 'routine',
+      run_transfer: 'routine',
+      run_cancel: 'routine',
+      run_plan_reject: 'routine',
+      session_create: 'routine',
+      session_send: 'routine',
+      // 有风险的副作用（16）
+      run_command: 'side_effect',
+      mcp_call_tool: 'side_effect',
+      run_plan_confirm: 'side_effect',
+      clipboard_read: 'side_effect',
+      clipboard_write: 'side_effect',
+      open_url: 'side_effect',
+      browser_navigate: 'side_effect',
+      browser_click: 'side_effect',
+      browser_type: 'side_effect',
+      browser_close: 'side_effect',
+      computer_click: 'side_effect',
+      computer_type: 'side_effect',
+      computer_key: 'side_effect',
+      computer_input: 'side_effect',
+      computer_scroll: 'side_effect',
+      computer_stop: 'side_effect'
+    })
   })
 })

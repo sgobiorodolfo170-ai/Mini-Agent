@@ -7,12 +7,25 @@ describe('escalateRisk', () => {
     expect(
       escalateRisk('run_command', { command: 'Remove-Item x -Recurse -Force' }, 'side_effect')
     ).toBe('destructive')
+    expect(escalateRisk('run_command', { command: 'git reset --hard' }, 'side_effect')).toBe(
+      'destructive'
+    )
+    expect(escalateRisk('run_command', { command: 'Remove-Item x' }, 'side_effect')).toBe(
+      'destructive'
+    )
   })
 
   it('keeps side_effect for harmless commands', () => {
-    expect(escalateRisk('run_command', { command: 'Get-ChildItem C:\\x' }, 'side_effect')).toBe(
-      'side_effect'
-    )
+    for (const command of [
+      'Get-ChildItem C:\\x',
+      'git push origin main',
+      'git commit -m "feat: update"',
+      'npm install',
+      'Set-Content a.txt x',
+      'python -c "print(1)"'
+    ]) {
+      expect(escalateRisk('run_command', { command }, 'side_effect')).toBe('side_effect')
+    }
   })
 
   it('passes through other tools untouched', () => {

@@ -7,6 +7,8 @@
 
 const fs = require('fs')
 const path = require('path')
+// 四级权限模式的归一化与求交由 ./permission 统一定义（落地方案 §5.1）
+const { normalizePermission, stricterPermission } = require('./permission')
 
 // 高风险工具：缺少显式授权时默认拒绝。
 // 依据方案四 §4.3「对不支持细粒度参数授权的工具，默认拒绝或要求预先授权」。
@@ -29,14 +31,6 @@ const HIGH_RISK_TOOLS = new Set([
   'mcp_call_tool',
   'spawn_agent'
 ])
-
-// 不带参数级授权的工具类别：只凭工具名白名单不足以判定安全
-const PARAM_SENSITIVE_TOOLS = new Set(['run_command', 'mcp_call_tool'])
-
-const PERMISSION_MODES = ['plan', 'confirm', 'autonomous', 'full']
-const LEGACY_PERMISSION_MODES = { default: 'plan', readonly: 'confirm', autonomous: 'confirm' }
-const normalizePermission = (value, fallback = 'confirm') =>
-  PERMISSION_MODES.includes(value) ? value : LEGACY_PERMISSION_MODES[value] || fallback
 
 function isPathInside(dir, target) {
   const rel = path.relative(path.resolve(String(dir)), path.resolve(String(target)))
@@ -154,11 +148,11 @@ function intersectMandate(parent, child) {
 
   const deniedTools = [...new Set([...(p.deniedTools || []), ...((c && c.deniedTools) || [])])]
 
-  // 取确认策略更严格的一方，子任务无法借求交提权。
-  const modeRank = { plan: 0, confirm: 1, autonomous: 2, full: 3 }
+  // 取确认策略更严格的一方，子任务无法借求交提权；子 mandate 缺失时沿用父级模式。
   const pMode = normalizePermission(p.permissionMode)
-  const cMode = normalizePermission(c && c.permissionMode, pMode)
-  const permissionMode = modeRank[cMode] <= modeRank[pMode] ? cMode : pMode
+  const permissionMode = c
+    ? stricterPermission(pMode, normalizePermission(c.permissionMode, pMode))
+    : pMode
 
   // 目录：子必须是父的子集
   const subDirs = (parentDirs, childDirs) => {
@@ -288,28 +282,7 @@ function authorizeToolCall({ toolName, args, mandate }) {
     }
   }
 
-  // 命令与外部工具缺少细粒度参数授权：自主模式必须经过应用确认。
-  if (
-    PARAM_SENSITIVE_TOOLS.has(toolName) &&
-    m.permissionMode === 'autonomous' &&
-    !explicitlyAllowed
-  ) {
-    return {
-      allowed: false,
-      reason: 'param_sensitive_requires_confirm',
-      detail: `${toolName} 需显式授权`
-    }
-  }
-
   return { allowed: true, reason: 'ok' }
-}
-
-function requiresToolConfirmation({ permission, toolName, riskLevel }) {
-  if (riskLevel === 'readonly') return false
-  const mode = normalizePermission(permission)
-  if (toolName === 'run_plan_confirm' || riskLevel === 'destructive') return true
-  if (mode === 'plan' || mode === 'confirm') return true
-  return mode === 'autonomous' && ['run_command', 'mcp_call_tool'].includes(toolName)
 }
 
 module.exports = {
@@ -319,7 +292,6 @@ module.exports = {
   deriveSubMandate,
   defaultSubMandate,
   authorizeToolCall,
-  requiresToolConfirmation,
   pathAllowed,
   isPathInside
 }

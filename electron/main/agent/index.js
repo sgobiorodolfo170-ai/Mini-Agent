@@ -44,9 +44,14 @@ const { parseHooks, applyHooks } = require('../events/hooks')
 const {
   normalizeMandate,
   deriveSubMandate,
-  authorizeToolCall,
-  requiresToolConfirmation
+  authorizeToolCall
 } = require('./mandate')
+const {
+  stricterPermission,
+  decideToolPermission,
+  PLAN_DENY_ERROR,
+  PLAN_DENY_MESSAGE
+} = require('./permission')
 const { LIMITS, assertClusterEnabled } = require('./cluster-policy')
 const { createSessionBridge } = require('./session-bridge')
 const acceptance = require('./acceptance')
@@ -125,7 +130,7 @@ function getControlRuntime(db) {
   return controlRuntime
 }
 
-const active = new Map() // runId -> { ac, stopped, remember:Set, confirms:Map }
+const active = new Map() // runId -> { ac, stopped, confirms:Map }
 const pendingMerges = new Set()
 const projectMergeTails = new Map()
 
@@ -503,8 +508,10 @@ function registerRuns(
       }
       let permission = repos.normalizePermission(request.permission)
       if (owner) permission = owner.state.permission
-      if (mandate && mandate.permissionMode !== 'full' && permission === 'full')
-        permission = mandate.permissionMode
+      // 运行权限 ∩ mandate 权限（此前只对 full 钳制，落地方案 §5.7）；
+      // 会话权限记忆：写回本会话最近一次任务的实际权限
+      if (mandate) permission = stricterPermission(permission, mandate.permissionMode)
+      repos.updateConversation(db, conversationId, { permission })
       const maxSteps = Math.min(
         Number(settings.agentMaxSteps) || 15,
         mandate?.limits.maxSteps || Infinity
@@ -773,18 +780,6 @@ function createDynamicGraphNode(db, { graphId, parentRunId, key, goal }) {
     throw new Error('父任务授权未包含派发权限')
   const parentConversation = repos.getConversation(db, parent.conversationId)
   if (!parentConversation) throw new Error('父任务会话不存在')
-  const conversation = repos.createConversation(db, {
-    title: String(key).slice(0, 80),
-    origin: 'agent',
-    parentId: parentConversation.id,
-    createdByRun: parentRunId,
-    providerId: parentConversation.providerId,
-    model: parentConversation.model,
-    projectId: parentConversation.projectId,
-    systemPrompt: parentConversation.systemPrompt
-  })
-  const { provider, model } = resolveModel(db, conversation.id)
-  if (!provider || !model) throw new Error('未配置模型服务或模型')
   const mandate = deriveSubMandate(ownerState.mandate, ownerState, {})
   if (mandate && ownerState.workspacePath) {
     mandate.authorizedDirs = {
@@ -792,10 +787,21 @@ function createDynamicGraphNode(db, { graphId, parentRunId, key, goal }) {
       write: [...new Set([...mandate.authorizedDirs.write, ownerState.workspacePath])]
     }
   }
-  const permission =
-    mandate?.permissionMode === 'confirm' || ownerState.permission === 'confirm'
-      ? 'confirm'
-      : ownerState.permission
+  // 运行权限 ∩ mandate 权限；创建会话时直接带上算好的权限（落地方案 §5.7）
+  const permission = stricterPermission(ownerState.permission, mandate?.permissionMode)
+  const conversation = repos.createConversation(db, {
+    title: String(key).slice(0, 80),
+    origin: 'agent',
+    parentId: parentConversation.id,
+    createdByRun: parentRunId,
+    permission,
+    providerId: parentConversation.providerId,
+    model: parentConversation.model,
+    projectId: parentConversation.projectId,
+    systemPrompt: parentConversation.systemPrompt
+  })
+  const { provider, model } = resolveModel(db, conversation.id)
+  if (!provider || !model) throw new Error('未配置模型服务或模型')
   const settings = repos.getAllSettings(db)
   const maxSteps = Math.min(
     Number(settings.agentMaxSteps) || 15,
@@ -1039,7 +1045,6 @@ async function launchQueuedRunInner(db, runId) {
   const state = {
     ac: new AbortController(),
     stopped: false,
-    remember: new Set(),
     confirms: new Map(),
     parentRunId: run.parentRunId,
     controlMode: run.controlMode,
@@ -1517,12 +1522,12 @@ async function doAgentRun({
     : ''
   const permissionNote =
     state.permission === 'plan'
-      ? '\n\n当前权限为计划模式：修改代码或文件前，必须先输出简明实施计划（目标、步骤、涉及文件、风险），然后请求用户确认；用户确认前不得调用写入或编辑工具。只读分析与读取文件可直接执行。'
+      ? '\n\n当前权限为计划模式：只读分析与读取文件可直接执行。请先输出简明实施计划（目标、步骤、涉及文件、风险），然后结束本轮并等待用户确认；写文件、改文件、执行命令等会产生副作用的操作在本模式下会被直接拒绝，不要尝试调用。需要实际执行时，请提示用户在输入区切换到变更前确认、自主模式或完全访问。'
       : state.permission === 'confirm'
         ? '\n\n当前权限为变更前确认：读取与分析可直接执行；每次修改文件或产生副作用的操作都必须请求用户确认，不得批量绕过。'
         : state.permission === 'full'
           ? '\n\n当前权限为完全访问：常规操作与命令直接执行，仅破坏性操作和集群计划确认逐次请求用户确认。工作区不是安全沙箱，命令以当前 Windows 用户权限运行，并须严格遵守授权目录限制。'
-          : '\n\n当前权限为自主模式：常规读取与文件修改可直接执行；执行命令、调用外部工具及破坏性操作会请求用户确认。'
+          : '\n\n当前权限为自主模式：授权目录内的文件读写、保存长期记忆与任务编排可直接执行；执行命令、调用外部工具（MCP、电脑操作、内置浏览器、打开链接、剪贴板）及破坏性操作会请求用户确认。'
   const systemMessage = {
     role: 'system',
     content:
@@ -1678,14 +1683,32 @@ async function doAgentRun({
     if (state.stopped) return settle({ allowed: false, confirmedBy: 'stopped' })
     if (!(await getControlRuntime(db).runs.checkpoint(runId, state)))
       return settle({ allowed: false, confirmedBy: 'stopped' })
-    if (
-      !requiresToolConfirmation({
-        permission: state.permission,
-        toolName: name,
-        riskLevel: risk
-      })
-    )
+    const verdict = decideToolPermission({
+      permission: state.permission,
+      toolName: name,
+      riskLevel: risk
+    })
+    if (verdict === 'auto')
       return settle({ allowed: true, confirmedBy: `permission:${state.permission}` })
+    if (verdict === 'deny') {
+      // 计划模式硬拒绝：不弹确认卡，直接失败并落审计，denyMessage 由 loop 回传给模型
+      repos.logToolCall(db, {
+        runId,
+        step: ++callCount,
+        tool: name,
+        args: safeArgs,
+        riskLevel: risk,
+        confirmedBy: 'permission:plan',
+        result: null,
+        error: PLAN_DENY_ERROR,
+        durationMs: 0
+      })
+      return settle({
+        allowed: false,
+        confirmedBy: 'permission:plan',
+        denyMessage: PLAN_DENY_MESSAGE
+      })
+    }
     const decision = await getControlRuntime(db).approvals.decide({
       runId,
       conversationId,
@@ -1960,12 +1983,11 @@ async function doAgentRun({
   )
 }
 
-function respondConfirm({ requestId, allow, remember }) {
+function respondConfirm({ requestId, allow }) {
   return getControlRuntime(dbm.get()).approvals.respond({
     approvalId: requestId,
     decision: allow ? 'approved' : 'rejected',
-    actor: 'desktop',
-    reason: remember ? 'remember_not_supported' : ''
+    actor: 'desktop'
   }).ok
 }
 

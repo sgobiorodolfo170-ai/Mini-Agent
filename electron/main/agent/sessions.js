@@ -3,7 +3,8 @@
 // 三条安全闸门：
 // 1) 并发闸门——同一会话已有在途流时拒绝再发，避免多条流同时写同一份消息；
 // 2) 嵌套闸门——子会话深度超过 MAX_DEPTH 直接拒绝，防止递归衍生失控；
-// 3) 权限闸门——子会话继承父运行权限（full → full，其余 → autonomous），不擅自提权。
+// 3) 权限闸门——子会话继承父会话权限（父会话记录的是最近一次运行的实际权限），
+//    与「子任务继承父运行权限」同口径，不擅自提权。
 //
 // 所有会话仍复用 conversations / messages / agent_runs 表，因此子会话在界面上
 // 就是一个普通会话（带 origin=agent 标记），可直接点开查看消息与运行记录。
@@ -148,7 +149,9 @@ async function createSession({
     providerId: providerId || (parent && parent.providerId) || null,
     model: model || (parent && parent.model) || null,
     projectId: projectId || (parent && parent.projectId) || null,
-    systemPrompt: parent && parent.systemPrompt ? parent.systemPrompt : null
+    systemPrompt: parent && parent.systemPrompt ? parent.systemPrompt : null,
+    // 子会话继承父会话权限，不擅自提权（落地方案 §5.7）
+    permission: parent && parent.permission ? parent.permission : undefined
   })
   emit('session.created', {
     conversationId: conv.id,

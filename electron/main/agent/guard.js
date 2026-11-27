@@ -217,20 +217,78 @@ function updateFileAllowed(dirs, target, update) {
 }
 
 // Command risk classification for PowerShell tool calls.
+// 保守黑名单（落地方案 §5.5）：按类别扩充；误报只会多一次确认，漏标不放大。
+// 已知边界：覆盖不了变量拼接、下载后执行、脚本内部的删除等所有等价写法；
+// 完全访问模式的含义是用户接受命令免确认，不是保证危险命令一定被拦住。
+const DESTRUCTIVE_COMMAND_PATTERNS = [
+  // —— 删除文件与目录（PowerShell 及 CMD 别名）——
+  /\bremove-item\b/, // 任意 Remove-Item（含不带 -Force 的形式）
+  /\bremove-itemproperty\b/,
+  /\bclear-content\b/,
+  /\bclear-item\b/,
+  /\bclear-recyclebin\b/,
+  /\brm\b/,
+  /\brmdir\b/,
+  /\brd\s+\/s\b/,
+  /\bdel\b/,
+  /\berase\b/,
+  /\bri\b/, // Remove-Item 别名
+  // —— Git 中会丢改动的子命令 ——
+  /\bgit\s+clean\b/, // 删除未跟踪文件（-n 干跑也一并确认）
+  /\bgit\s+rm\b/,
+  /\bgit\s+reset\b[^;|&\n]*--hard\b/,
+  /\bgit\s+push\b[^;|&\n]*\s(-f\b|--force\b)/,
+  /\bgit\s+checkout\b[^;|&\n]*\s--\s/, // 丢弃指定文件的本地改动
+  /\bgit\s+checkout\s+\.(\s|$)/, // 丢弃全部本地改动
+  /\bgit\s+restore\b/, // --staged 只取消暂存，也按误报处理
+  /\bgit\s+switch\b[^;|&\n]*--discard-changes\b/,
+  /\bgit\s+stash\s+(drop|clear)\b/,
+  /\bgit\s+branch\b[^;|&\n]*\s-d\b/, // -d 与 -D 均确认
+  /\bgit\s+worktree\s+remove\b/,
+  // —— 系统与磁盘 ——
+  /format\s+[a-z]:/,
+  /\bformat-volume\b/,
+  /\bformat-harddisk\b/,
+  /\bdiskpart\b/,
+  /\bclear-disk\b/,
+  /\binitialize-disk\b/,
+  /\bremove-partition\b/,
+  /\bremove-volume\b/,
+  /cipher\s+\/w/,
+  /\bcleanmgr\b/,
+  /\bbcdedit\b/,
+  /\bstop-computer\b/,
+  /\brestart-computer\b/,
+  /\bshutdown\b/,
+  /\brobocopy\b[^;|&\n]*\/(mir|purge)\b/,
+  // —— 注册表、服务、账号、日志与备份 ——
+  /\breg\s+delete\b/,
+  /\bsc\s+delete\b/,
+  /\bremove-service\b/,
+  /\bnet\s+user\b[^;|&\n]*\/delete\b/,
+  /\bwevtutil\s+cl\b/,
+  /\bvssadmin\b[^;|&\n]*\bdelete\b/,
+  /\bwbadmin\b[^;|&\n]*\bdelete\b/,
+  // —— 卸载软件 ——
+  /\bwinget\s+uninstall\b/,
+  /\bnpm\s+(uninstall|rm)\b/,
+  /\bpip\s+uninstall\b/,
+  // —— 直接调用 .NET 删除 ——
+  /\[system\.io\.directory\]\s*::\s*delete\b/,
+  /\[system\.io\.file\]\s*::\s*delete\b/,
+  /\$\w+\s*\.\s*delete\s*\(/,
+  // —— 内容无法判定的执行方式 ——
+  /\b(powershell|pwsh)(\.exe)?\b[^;|&\n]*\s-(e|enc|encodedcommand)\b/,
+  /\binvoke-expression\b/,
+  /\biex\b/,
+  /\bfrombase64string\b/,
+  /\[scriptblock\]\s*::\s*create\b/,
+  /\bdownloadstring\b/
+]
+
 function classifyCommand(cmd) {
   const c = String(cmd).toLowerCase()
-  const destructive = [
-    /format\s+[a-z]:/,
-    /diskpart/,
-    /reg\s+delete/,
-    /remove-item[^;\n]*-recurse[^;\n]*-force/,
-    /remove-item[^;\n]*-force[^;\n]*-recurse/,
-    /\brd\s+\/s\b/,
-    /\bdel\s+\/[fqs]/,
-    /\bshutdown\b/,
-    /cipher\s+\/w/,
-    /\bcleanmgr\b/
-  ].some((r) => r.test(c))
+  const destructive = DESTRUCTIVE_COMMAND_PATTERNS.some((r) => r.test(c))
   const interactive = /read-host|pause\b|-wait|out-gridview/i.test(c)
   return { destructive, interactive }
 }

@@ -125,7 +125,7 @@ function defineTools(ctx) {
     },
     {
       name: 'write_file',
-      risk: 'side_effect',
+      risk: 'routine',
       description: '写入/覆盖文本文件（限授权目录）',
       parameters: {
         type: 'object',
@@ -176,7 +176,7 @@ function defineTools(ctx) {
     },
     {
       name: 'edit_file',
-      risk: 'side_effect',
+      risk: 'routine',
       description: '在文件中做精确字符串替换编辑（oldText 必须与文件内容完全一致）',
       parameters: {
         type: 'object',
@@ -357,7 +357,7 @@ function defineTools(ctx) {
     },
     {
       name: 'save_memory',
-      risk: 'readonly',
+      risk: 'routine',
       description:
         '把值得长期记住的信息写入记忆文件（按 name 小节保存，每次运行开始自动注入上下文）',
       parameters: {
@@ -404,7 +404,7 @@ function defineTools(ctx) {
     ...[
       [
         'run_dispatch',
-        'side_effect',
+        'routine',
         '派发子任务并立即返回 runId，父任务继续执行。',
         {
           goal: { type: 'string' },
@@ -450,7 +450,7 @@ function defineTools(ctx) {
       ],
       [
         'run_plan_reject',
-        'side_effect',
+        'routine',
         '拒绝当前任务创建的计划草稿，不启动任何子任务。',
         {
           planId: { type: 'string' },
@@ -461,7 +461,7 @@ function defineTools(ctx) {
       ],
       [
         'run_transfer',
-        'side_effect',
+        'routine',
         '原子移交给子任务，成功后当前任务立即退出。',
         {
           goal: { type: 'string' },
@@ -506,7 +506,7 @@ function defineTools(ctx) {
       ],
       [
         'run_cancel',
-        'side_effect',
+        'routine',
         '取消当前任务直接委派的子任务，或取消整张任务图。',
         {
           runId: { type: 'string' },
@@ -526,7 +526,7 @@ function defineTools(ctx) {
       })),
     {
       name: 'session_create',
-      risk: 'side_effect',
+      risk: 'routine',
       description:
         '创建一个新的子会话（独立上下文）。返回 conversationId，后续用 session_send 发送提示词、session_status/session_wait 查状态、session_result 取结果',
       parameters: {
@@ -551,7 +551,7 @@ function defineTools(ctx) {
     },
     {
       name: 'session_send',
-      risk: 'side_effect',
+      risk: 'routine',
       description:
         '向指定会话发送提示词。mode=chat 按普通对话回答，mode=agent 以任务模式执行（可再调用工具）。同一会话不允许并发发送。controlMode 仅任务模式有效：delegated=派发后继续（用 run_wait 等待），transferred=把任务整个交出去、自己不再继续',
       parameters: {
@@ -666,7 +666,7 @@ function defineTools(ctx) {
     },
     {
       name: 'spawn_agent',
-      risk: 'side_effect',
+      risk: 'routine',
       description:
         '派生子 Agent 独立完成子任务并只返回最终结论。多个目标会创建计划草稿，必须经 run_plan_confirm 确认后执行',
       parameters: {

@@ -144,6 +144,26 @@ describe('session 发送', () => {
     )
   })
 
+  it('子会话继承父会话权限，不擅自提权（落地方案 §5.7）', async () => {
+    const confirmParent = seedParent({ permission: 'confirm' })
+    const child = await sessions.createSession({
+      parentConversationId: confirmParent.id,
+      title: 'T-confirm'
+    })
+    expect(child.permission).toBe('confirm')
+
+    const fullParent = seedParent({ permission: 'full' })
+    const child2 = await sessions.createSession({
+      parentConversationId: fullParent.id,
+      title: 'T-full'
+    })
+    expect(child2.permission).toBe('full')
+
+    // 无父会话时取默认 autonomous
+    const orphan = await sessions.createSession({ title: 'T-orphan' })
+    expect(orphan.permission).toBe('autonomous')
+  })
+
   it('空提示词被拒绝', async () => {
     const parent = seedParent()
     const conv = await sessions.createSession({ parentConversationId: parent.id, title: 'T' })

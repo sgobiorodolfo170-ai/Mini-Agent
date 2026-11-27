@@ -250,9 +250,116 @@ describe('classifyCommand', () => {
     expect(classifyCommand('diskpart').destructive).toBe(true)
     expect(classifyCommand('shutdown /s').destructive).toBe(true)
   })
+
+  // 落地方案 §5.5：按类别扩充的保守黑名单，每类都应有命中用例。
+  it('flags deletion of files and directories (PowerShell + CMD aliases)', () => {
+    for (const cmd of [
+      'Remove-Item x',
+      'Remove-Item x -Recurse',
+      'rm x',
+      'rmdir x',
+      'rd /s /q x',
+      'del x',
+      'erase x',
+      'ri x',
+      'Remove-ItemProperty x',
+      'Clear-Content a.txt',
+      'Clear-Item x',
+      'Clear-RecycleBin'
+    ]) {
+      expect(classifyCommand(cmd).destructive).toBe(true)
+    }
+  })
+
+  it('flags git subcommands that lose changes', () => {
+    for (const cmd of [
+      'git clean -fdx',
+      'git rm foo.txt',
+      'git reset --hard HEAD~1',
+      'git push --force origin main',
+      'git push -f origin main',
+      'git checkout -- src/a.js',
+      'git checkout .',
+      'git restore src/a.js',
+      'git switch main --discard-changes',
+      'git stash drop',
+      'git stash clear',
+      'git branch -d topic',
+      'git branch -D topic',
+      'git worktree remove ../wt'
+    ]) {
+      expect(classifyCommand(cmd).destructive).toBe(true)
+    }
+  })
+
+  it('flags system, disk, registry, service, account and uninstall commands', () => {
+    for (const cmd of [
+      'format D:',
+      'Format-Volume -DriveLetter D',
+      'Format-HardDisk 0',
+      'Clear-Disk 1',
+      'Initialize-Disk 2',
+      'Remove-Partition 3',
+      'Remove-Volume X',
+      'cipher /w:C:',
+      'cleanmgr',
+      'bcdedit /set boottimeout 5',
+      'Stop-Computer',
+      'Restart-Computer',
+      'robocopy a b /MIR',
+      'robocopy a b /PURGE',
+      'reg delete HKLM\\Software\\X',
+      'sc delete mysrv',
+      'Remove-Service mysrv',
+      'net user alice /delete',
+      'wevtutil cl System',
+      'vssadmin delete shadows /all',
+      'wbadmin delete catalog',
+      'winget uninstall app',
+      'npm uninstall pkg',
+      'npm rm pkg',
+      'pip uninstall pkg'
+    ]) {
+      expect(classifyCommand(cmd).destructive).toBe(true)
+    }
+  })
+
+  it('flags .NET deletes and undecodable execution payloads', () => {
+    for (const cmd of [
+      '[System.IO.Directory]::Delete("C:\\x")',
+      '[System.IO.File]::Delete("C:\\x")',
+      '$x.Delete()',
+      'powershell -Enc AAAA',
+      'powershell.exe -EncodedCommand AAAA',
+      'pwsh -e AAAA',
+      'Invoke-Expression $c',
+      'iex $c',
+      '[Convert]::FromBase64String($b)',
+      '[scriptblock]::Create($c)',
+      '(New-Object Net.WebClient).DownloadString("http://x/")'
+    ]) {
+      expect(classifyCommand(cmd).destructive).toBe(true)
+    }
+  })
+
   it('passes normal commands', () => {
-    expect(classifyCommand('Get-ChildItem C:\\data').destructive).toBe(false)
-    expect(classifyCommand('Get-Content notes.txt').destructive).toBe(false)
-    expect(classifyCommand('node script.js').destructive).toBe(false)
+    for (const cmd of [
+      'Get-ChildItem C:\\data',
+      'Get-Content notes.txt',
+      'node script.js',
+      'git push origin main',
+      'git checkout -b feat',
+      'git commit -m "feat: update"',
+      'git stash',
+      'git branch',
+      'git reset --soft HEAD~1',
+      'npm install',
+      'npm run dev',
+      'Set-Content a.txt x',
+      'Copy-Item a b',
+      'python -c "print(1)"'
+    ]) {
+      expect(classifyCommand(cmd).destructive).toBe(false)
+    }
   })
 })

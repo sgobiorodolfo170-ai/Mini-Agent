@@ -8,8 +8,7 @@ import {
   defaultSubMandate,
   intersectMandate,
   normalizeMandate,
-  pathAllowed,
-  requiresToolConfirmation
+  pathAllowed
 } from '../../electron/main/agent/mandate'
 
 const baseMandate = (over = {}) => ({
@@ -53,8 +52,12 @@ describe('mandate 规范化（§4.2）', () => {
     expect(normalizeMandate({ permissionMode: 'godmode' }).permissionMode).toBe('confirm')
   })
 
-  it('旧 readonly 权限模式迁移为 confirm', () => {
-    expect(normalizeMandate({ permissionMode: 'readonly' }).permissionMode).toBe('confirm')
+  it('旧 readonly 权限模式映射为 plan（同为直接拒绝）', () => {
+    expect(normalizeMandate({ permissionMode: 'readonly' }).permissionMode).toBe('plan')
+  })
+
+  it('旧 default 权限模式映射为 confirm（同为逐次确认）', () => {
+    expect(normalizeMandate({ permissionMode: 'default' }).permissionMode).toBe('confirm')
   })
 })
 
@@ -167,67 +170,6 @@ describe('工具授权校验（§4.4）', () => {
       })
       expect(result.allowed).toBe(true)
     }
-  })
-})
-
-describe('四级权限确认策略', () => {
-  it('计划与变更前确认模式拦截所有副作用操作', () => {
-    for (const permission of ['plan', 'confirm']) {
-      expect(
-        requiresToolConfirmation({ permission, toolName: 'write_file', riskLevel: 'side_effect' })
-      ).toBe(true)
-      expect(
-        requiresToolConfirmation({ permission, toolName: 'read_file', riskLevel: 'readonly' })
-      ).toBe(false)
-    }
-  })
-
-  it('自主模式直接执行常规写入，但确认命令与破坏性操作', () => {
-    expect(
-      requiresToolConfirmation({
-        permission: 'autonomous',
-        toolName: 'write_file',
-        riskLevel: 'side_effect'
-      })
-    ).toBe(false)
-    expect(
-      requiresToolConfirmation({
-        permission: 'autonomous',
-        toolName: 'run_command',
-        riskLevel: 'side_effect'
-      })
-    ).toBe(true)
-    expect(
-      requiresToolConfirmation({
-        permission: 'autonomous',
-        toolName: 'write_file',
-        riskLevel: 'destructive'
-      })
-    ).toBe(true)
-  })
-
-  it('完全访问仅确认破坏性操作与集群计划', () => {
-    expect(
-      requiresToolConfirmation({
-        permission: 'full',
-        toolName: 'run_command',
-        riskLevel: 'side_effect'
-      })
-    ).toBe(false)
-    expect(
-      requiresToolConfirmation({
-        permission: 'full',
-        toolName: 'run_command',
-        riskLevel: 'destructive'
-      })
-    ).toBe(true)
-    expect(
-      requiresToolConfirmation({
-        permission: 'full',
-        toolName: 'run_plan_confirm',
-        riskLevel: 'side_effect'
-      })
-    ).toBe(true)
   })
 })
 
