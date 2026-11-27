@@ -1,12 +1,13 @@
 const crypto = require('crypto')
+const { PERMISSION_MODES, normalizePermission } = require('../main/agent/permission')
 
 const uid = () => crypto.randomUUID()
 const now = () => Date.now()
 
-const PERMISSION_MODES = ['plan', 'confirm', 'autonomous', 'full']
-const LEGACY_PERMISSION_MODES = { default: 'plan', readonly: 'confirm', autonomous: 'confirm' }
-const normalizePermission = (value) =>
-  PERMISSION_MODES.includes(value) ? value : LEGACY_PERMISSION_MODES[value] || 'autonomous'
+// 新会话未指定权限时取列默认值 autonomous（落地方案「不变项」）；
+// 显式传入的旧值/非法值由 normalizePermission 收敛到 confirm，不放大。
+const permissionForCreate = (value) =>
+  value === undefined || value === null ? 'autonomous' : normalizePermission(value)
 
 // ---------- settings ----------
 function getSetting(db, key) {
@@ -338,7 +339,7 @@ function createConversation(db, opts = {}) {
     opts.systemPrompt || null,
     opts.contextPolicy ? JSON.stringify(opts.contextPolicy) : '{}',
     opts.projectId || null,
-    normalizePermission(opts.permission),
+    permissionForCreate(opts.permission),
     // 人工创建的会话 origin=user；Agent 通过 session_create 创建时传 origin=agent
     opts.origin === 'agent' ? 'agent' : 'user',
     opts.parentId || null,

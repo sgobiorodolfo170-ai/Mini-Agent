@@ -2,6 +2,7 @@ const fs = require('fs')
 const path = require('path')
 
 const { RUN_SCHEMA, recoverRuns } = require('./run-storage')
+const { LEGACY_PERMISSION_MODES } = require('../main/agent/permission')
 const SCHEMA_VERSION = 21
 
 const SCHEMA_SQL = `
@@ -238,8 +239,11 @@ function migrate(db) {
       db.exec('ALTER TABLE projects ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0')
     }
     // v6 → v7:权限分级四级。会话记忆上次权限级别，切回会话时恢复。
+    // 列默认值 autonomous 只服务此后新建的会话；补列时既有会话一律置为 confirm
+    //（当时的各模式都是逐次确认，落地方案 D7），避免升级后免确认改文件。
     if (!columnExists(db, 'conversations', 'permission')) {
       db.exec("ALTER TABLE conversations ADD COLUMN permission TEXT NOT NULL DEFAULT 'autonomous'")
+      db.exec("UPDATE conversations SET permission='confirm'")
     }
     // v7 → v8：局域网远程控制、持久审批与事件恢复。先完成旧列迁移再建远程索引。
     require('../main/remote/schema').REMOTE_SCHEMA_SQL
@@ -540,42 +544,53 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
       })
     }
     if (current < 20) {
-      const { transaction } = require('../main/remote/protocol')
-      const autonomousCase = current >= 7 ? "WHEN 'autonomous' THEN 'confirm'" : ''
-      transaction(db, () => {
-        db.exec(`
-          UPDATE conversations SET permission=CASE permission
-            WHEN 'default' THEN 'plan'
-            WHEN 'readonly' THEN 'confirm'
-            ${autonomousCase}
-            ELSE permission END
-          WHERE permission IN ('default','readonly','autonomous');
-          UPDATE agent_runs SET run_spec_json=json_set(run_spec_json,'$.permission',
-            CASE json_extract(run_spec_json,'$.permission')
-              WHEN 'default' THEN 'plan'
-              WHEN 'readonly' THEN 'confirm'
-              ${autonomousCase}
-              ELSE json_extract(run_spec_json,'$.permission') END)
-          WHERE json_valid(run_spec_json) AND json_extract(run_spec_json,'$.permission')
-            IN ('default','readonly','autonomous');
-          UPDATE agent_runs SET mandate_json=json_set(mandate_json,'$.permissionMode',
-            CASE json_extract(mandate_json,'$.permissionMode')
-              WHEN 'default' THEN 'plan'
-              WHEN 'readonly' THEN 'confirm'
-              ${autonomousCase}
-              ELSE json_extract(mandate_json,'$.permissionMode') END)
-          WHERE json_valid(mandate_json) AND json_extract(mandate_json,'$.permissionMode')
-            IN ('default','readonly','autonomous');
-        `)
-        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
-      })
-    }
-    if (current < 21) {
+      // 恢复 8fb355b 的 v20 原义：任务列表列（按列是否存在判断，幂等）。
+      // 权限枚举迁移不再嵌在这里（v20 已被上一提交用掉，会导致 v20 的库跳过迁移），
+      // 改为独立的 v21 步，见落地方案 §5.6。
       const { transaction } = require('../main/remote/protocol')
       transaction(db, () => {
         if (!columnExists(db, 'agent_runs', 'todo_json')) {
           db.exec('ALTER TABLE agent_runs ADD COLUMN todo_json TEXT')
         }
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+    if (current < 21) {
+      // v21：权限枚举迁移（default → confirm、readonly → plan、autonomous → confirm、
+      // full → autonomous）。映射保持确认强度不放大：旧 autonomous 本就逐次确认；
+      // 旧 full（写免确认、命令与破坏性确认）与新 autonomous 等价（落地方案 D3/D5）。
+      // CASE 由 LEGACY_PERMISSION_MODES 生成，default/readonly 的映射只维护一处。
+      const { transaction } = require('../main/remote/protocol')
+      const mapping = {
+        ...LEGACY_PERMISSION_MODES,
+        autonomous: 'confirm',
+        full: 'autonomous'
+      }
+      const caseSql = Object.entries(mapping)
+        .map(([from, to]) => `WHEN '${from}' THEN '${to}'`)
+        .join(' ')
+      const inList = Object.keys(mapping)
+        .map((from) => `'${from}'`)
+        .join(',')
+      transaction(db, () => {
+        db.exec(`
+          UPDATE conversations SET permission=CASE permission
+            ${caseSql}
+            ELSE permission END
+          WHERE permission IN (${inList});
+          UPDATE agent_runs SET run_spec_json=json_set(run_spec_json,'$.permission',
+            CASE json_extract(run_spec_json,'$.permission')
+              ${caseSql}
+              ELSE json_extract(run_spec_json,'$.permission') END)
+          WHERE json_valid(run_spec_json) AND json_extract(run_spec_json,'$.permission')
+            IN (${inList});
+          UPDATE agent_runs SET mandate_json=json_set(mandate_json,'$.permissionMode',
+            CASE json_extract(mandate_json,'$.permissionMode')
+              ${caseSql}
+              ELSE json_extract(mandate_json,'$.permissionMode') END)
+          WHERE json_valid(mandate_json) AND json_extract(mandate_json,'$.permissionMode')
+            IN (${inList});
+        `)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })
     }

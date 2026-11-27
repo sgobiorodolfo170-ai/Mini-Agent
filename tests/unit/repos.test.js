@@ -21,7 +21,7 @@ describe('schema + settings', () => {
 })
 
 describe('conversations permission（会话级权限记忆）', () => {
-  it('create 默认 autonomous，update 往返四级，非法值不写入', () => {
+  it('create 默认 autonomous，非法值收敛 confirm，旧值按映射归一化', () => {
     const db = dbm.get()
     const cid = repos.createConversation(db, { title: '权限会话' }).id
     expect(repos.getConversation(db, cid).permission).toBe('autonomous')
@@ -34,8 +34,15 @@ describe('conversations permission（会话级权限记忆）', () => {
     repos.updateConversation(db, cid, { permission: 'superuser' })
     expect(repos.getConversation(db, cid).permission).toBe('confirm')
 
+    // 非法新值收敛到 confirm（不放大）；旧枚举与 schema v21 迁移同口径
     const c2 = repos.createConversation(db, { title: '非法', permission: 'hacker' })
-    expect(c2.permission).toBe('autonomous')
+    expect(c2.permission).toBe('confirm')
+    expect(
+      repos.createConversation(db, { title: '旧默认', permission: 'default' }).permission
+    ).toBe('confirm')
+    expect(
+      repos.createConversation(db, { title: '旧只读', permission: 'readonly' }).permission
+    ).toBe('plan')
 
     const list = repos.listConversations(db)
     expect(list.find((c) => c.id === cid).permission).toBe('confirm')

@@ -89,8 +89,9 @@ describe('旧库迁移', () => {
     expect(conv.origin).toBe('user')
     expect(conv.parent_id).toBeNull()
     expect(conv.created_by_run).toBeNull()
-    // v7 新增权限列使用当前默认值；v20 迁移旧权限枚举，v21 增加任务清单
-    expect(conv.permission).toBe('autonomous')
+    // v7 补列：既有会话一律置为 confirm（当时各模式均逐次确认，落地方案 D7）；
+    // v20 恢复 todo_json 原义，v21 独立迁移旧权限枚举
+    expect(conv.permission).toBe('confirm')
 
     const run = db.prepare('SELECT * FROM agent_runs WHERE id = ?').get('r-legacy')
     expect(run.goal).toBe('老目标')
@@ -120,11 +121,19 @@ describe('旧库迁移', () => {
     expect(indexes).toContain('idx_conv_parent')
   })
 
-  it('v19 权限枚举迁移到新四级且保留确认强度', () => {
-    const migrationPath = path.join(dir, 'v19.db')
-    const db = dbm.open(migrationPath)
-    const expected = { default: 'plan', readonly: 'confirm', autonomous: 'confirm', full: 'full' }
-    for (const legacy of Object.keys(expected)) {
+  // 旧枚举 → 新四级（保持确认强度不放大，落地方案 D3/D5）
+  const LEGACY_PERMISSION_EXPECTED = {
+    default: 'confirm',
+    readonly: 'plan',
+    autonomous: 'confirm',
+    full: 'autonomous'
+  }
+
+  // 造一个停在指定版本的库，会话/运行规格/mandate 都带旧枚举。
+  // v19 与 v20 两个起点都必须跑 v21 枚举迁移（v20 曾被跳过，落地方案 3.1 问题 1）。
+  function seedLegacyPermissions(dbPath, version) {
+    const db = dbm.open(dbPath)
+    for (const legacy of Object.keys(LEGACY_PERMISSION_EXPECTED)) {
       const conversation = repos.createConversation(db, { title: legacy, permission: 'autonomous' })
       repos.updateConversation(db, conversation.id, { permission: legacy })
       const run = repos.createRun(db, {
@@ -139,11 +148,14 @@ describe('旧库迁移', () => {
       )
       db.prepare('UPDATE conversations SET permission=? WHERE id=?').run(legacy, conversation.id)
     }
-    db.exec('PRAGMA user_version = 19')
+    db.exec(`PRAGMA user_version = ${version}`)
     dbm.close()
+    return dbm.open(dbPath)
+  }
 
-    const migrated = dbm.open(migrationPath)
-    for (const [legacy, next] of Object.entries(expected)) {
+  it.each([19, 20])('v%d 权限枚举迁移到新四级且保留确认强度', (version) => {
+    const migrated = seedLegacyPermissions(path.join(dir, `v${version}.db`), version)
+    for (const [legacy, next] of Object.entries(LEGACY_PERMISSION_EXPECTED)) {
       const conversation = migrated.prepare('SELECT * FROM conversations WHERE title=?').get(legacy)
       expect(conversation.permission).toBe(next)
       const run = migrated
