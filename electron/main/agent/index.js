@@ -1538,7 +1538,7 @@ async function doAgentRun({
       : state.permission === 'confirm'
         ? '\n\n当前权限为变更前确认：读取与分析可直接执行；每次修改文件或产生副作用的操作都必须请求用户确认，不得批量绕过。'
         : state.permission === 'full'
-          ? '\n\n当前权限为完全访问：常规操作与命令直接执行，仅破坏性操作和集群计划确认逐次请求用户确认。工作区不是安全沙箱，命令以当前 Windows 用户权限运行，并须严格遵守授权目录限制。'
+          ? '\n\n当前权限为完全访问：常规操作与命令直接执行；破坏性命令、联网或写入授权目录之外的命令及集群计划确认会逐次请求用户确认。工作区不是安全沙箱，命令以当前 Windows 用户权限运行，并须严格遵守授权目录限制。'
           : '\n\n当前权限为自主模式：授权目录内的文件读写、保存长期记忆与任务编排可直接执行；执行命令、调用外部工具（MCP、电脑操作、内置浏览器、打开链接、剪贴板）及破坏性操作会请求用户确认。'
   const systemMessage = {
     role: 'system',
@@ -1669,7 +1669,7 @@ async function doAgentRun({
     return r
   }
   const decide = async ({ name, args, riskLevel }) => {
-    const risk = escalateRisk(name, args, riskLevel)
+    const risk = escalateRisk(name, args, riskLevel, ctx.authorizedDirs)
     const safeArgs = redactToolArgs(name, args)
     if (name === 'run_plan_confirm') {
       const plan = planService.getPlan(db, args.planId)

@@ -8,6 +8,7 @@ const { withMcpServer } = require('./mcp-client')
 const { upsertMemoryFile } = require('./memory')
 const { processRegistry } = require('../lifecycle')
 const { filterTools } = require('./cluster-policy')
+const { sanitizeChildEnv } = require('./sandbox/env')
 
 function htmlToText(html) {
   return String(html)
@@ -23,7 +24,7 @@ function htmlToText(html) {
     .trim()
 }
 
-function runPowerShell(command, cwd, timeoutMs = 60000) {
+function runPowerShell(command, cwd, timeoutMs = 60000, opts = {}) {
   return new Promise((resolve) => {
     const child = execFile(
       'powershell.exe',
@@ -33,7 +34,8 @@ function runPowerShell(command, cwd, timeoutMs = 60000) {
         maxBuffer: 2 * 1024 * 1024,
         windowsHide: true,
         cwd: cwd || undefined,
-        encoding: 'utf8'
+        encoding: 'utf8',
+        env: opts.env
       },
       (err, stdout, stderr) => {
         if (err && err.killed) return resolve({ ok: false, output: '命令超时被终止(60s)' })
@@ -150,7 +152,10 @@ function defineTools(ctx) {
         required: ['command']
       },
       handler: async ({ command }) => {
-        const r = await runPowerShell(command, ctx.workingDir, 60000)
+        // 阶段 0：子进程环境白名单（sandbox/env.js），不继承完整环境防泄密。
+        const r = await runPowerShell(command, ctx.workingDir, 60000, {
+          env: sanitizeChildEnv()
+        })
         return String(r.output).slice(0, 20000)
       }
     },

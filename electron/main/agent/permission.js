@@ -31,8 +31,8 @@ function stricterPermission(a, b) {
   return PERMISSION_RANK[first] <= PERMISSION_RANK[second] ? first : second
 }
 
-// 工具风险级。destructive 没有原生工具，仅由 guard.escalateRisk
-// 从 run_command 的破坏性命令提升而来。
+// 工具风险级。destructive 没有原生工具，仅由 guard.escalateRisk（破坏性黑名单，或
+// 阶段 0 的出界预判：联网/写授权目录外/提权/编码）从 run_command 命令文本提升而来。
 const RISK_LEVELS = ['readonly', 'routine', 'side_effect', 'destructive']
 
 // 计划模式拒绝非只读工具时：审计里的错误文案与回传给模型的提示（落地方案 §5.4）。

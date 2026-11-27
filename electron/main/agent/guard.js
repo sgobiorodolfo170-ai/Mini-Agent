@@ -1,5 +1,6 @@
 const fs = require('fs')
 const path = require('path')
+const { outboundReason } = require('./sandbox/policy')
 
 function normalizePath(value) {
   if (typeof value !== 'string' || !value.trim() || value.includes('\0')) return null
@@ -218,7 +219,8 @@ function updateFileAllowed(dirs, target, update) {
 
 // Command risk classification for PowerShell tool calls.
 // 保守黑名单（落地方案 §5.5）：按类别扩充；误报只会多一次确认，漏标不放大。
-// 已知边界：覆盖不了变量拼接、下载后执行、脚本内部的删除等所有等价写法；
+// 已知边界：覆盖不了变量拼接、下载后执行、脚本内部的删除等所有等价写法（联网、提权与
+// 编码载荷已由 sandbox/policy.js 出界预判补充为逐次确认，沙箱阶段 0）；
 // 完全访问模式的含义是用户接受命令免确认，不是保证危险命令一定被拦住。
 const DESTRUCTIVE_COMMAND_PATTERNS = [
   // —— 删除文件与目录（PowerShell 及 CMD 别名）——
@@ -294,10 +296,13 @@ function classifyCommand(cmd) {
 }
 
 // Dynamic risk escalation: a destructive PowerShell command upgrades the tool risk tier.
-function escalateRisk(toolName, args, riskLevel) {
+function escalateRisk(toolName, args, riskLevel, authorizedDirs) {
   if (toolName === 'run_command') {
     const c = classifyCommand((args && args.command) || '')
     if (c.destructive) return 'destructive'
+    // 阶段 0 出界预判（sandbox/policy.js）：联网/写授权目录外/提权/编码载荷同样升到
+    // destructive 档（= 逐次确认），补黑名单覆盖不了的等价写法；见引入方案 §3.3。
+    if (outboundReason((args && args.command) || '', authorizedDirs)) return 'destructive'
   }
   return riskLevel
 }

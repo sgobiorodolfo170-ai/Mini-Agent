@@ -18,14 +18,28 @@ describe('escalateRisk', () => {
   it('keeps side_effect for harmless commands', () => {
     for (const command of [
       'Get-ChildItem C:\\x',
-      'git push origin main',
       'git commit -m "feat: update"',
-      'npm install',
       'Set-Content a.txt x',
       'python -c "print(1)"'
     ]) {
       expect(escalateRisk('run_command', { command }, 'side_effect')).toBe('side_effect')
     }
+  })
+
+  it('阶段 0 出界预判：联网命令升到 destructive（完全访问也要确认）', () => {
+    for (const command of ['git push origin main', 'npm install', 'curl https://example.com']) {
+      expect(escalateRisk('run_command', { command }, 'side_effect')).toBe('destructive')
+    }
+    // 写授权目录外（带目录上下文的完整调用形态）
+    expect(
+      escalateRisk('run_command', { command: 'Set-Content C:\\Windows\\temp\\x.txt v' }, 'side_effect', [
+        'D:\\proj'
+      ])
+    ).toBe('destructive')
+    // 无目录上下文时只跳过目录外判定，联网/提权/编码不受影响
+    expect(
+      escalateRisk('run_command', { command: 'Set-Content C:\\other\\x.txt v' }, 'side_effect')
+    ).toBe('side_effect')
   })
 
   it('passes through other tools untouched', () => {

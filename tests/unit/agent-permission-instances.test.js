@@ -471,3 +471,48 @@ describe('B. 入口归一与求交', () => {
     expect(repos.getConversation(db, cid).permission).toBe('plan')
   }, 20000)
 })
+
+describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.1/§3.3）', () => {
+  it('完全访问：联网命令经出界预判升为 destructive 并弹确认卡，批准后执行', async () => {
+    const cid = seedConversation('full')
+    scripted(
+      response({ tool_calls: [tool('run_command', { command: 'curl --version' })] }),
+      response({ content: '完成。' })
+    )
+    const run = await agent.startAgentRun({ conversationId: cid, goal: '查版本', permission: 'full' })
+    await waitPending('run_command')
+    expect(pendingApproval().risk_level).toBe('destructive')
+    expect(approve(true)).toBe(true)
+    await waitDone(run.runId)
+    const call = callsOf(run.runId, 'run_command')[0]
+    expect(call.confirmed_by).toBe('desktop')
+    // 台账记工具声明风险级（side_effect），升级后的档位落在审批表——与既有审计语义一致
+    expect(call.risk_level).toBe('side_effect')
+    expect(db.prepare('SELECT risk_level FROM agent_approvals').get().risk_level).toBe('destructive')
+    expect(call.error).toBeNull()
+    expect(String(call.result)).toBeTruthy()
+  }, 20000)
+
+  it('完全访问：普通命令仍免确认，子进程环境不携带非白名单变量', async () => {
+    process.env.MINIAGENT_SANDBOX_TEST_MARKER = 'leak-marker-123'
+    try {
+      const cid = seedConversation('full')
+      scripted(
+        response({
+          tool_calls: [
+            tool('run_command', { command: 'Write-Output marker=$env:MINIAGENT_SANDBOX_TEST_MARKER' })
+          ]
+        }),
+        response({ content: '完成。' })
+      )
+      const run = await agent.startAgentRun({ conversationId: cid, goal: '读环境', permission: 'full' })
+      await waitDone(run.runId)
+      const call = callsOf(run.runId, 'run_command')[0]
+      expect(call.confirmed_by).toBe('permission:full')
+      expect(call.error).toBeNull()
+      expect(String(call.result)).not.toContain('leak-marker-123')
+    } finally {
+      delete process.env.MINIAGENT_SANDBOX_TEST_MARKER
+    }
+  }, 20000)
+})
