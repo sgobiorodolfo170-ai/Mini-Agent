@@ -85,7 +85,7 @@ function seedRun({ checkpoint = null, status = 'interrupted', workspace = null }
 
 beforeEach(() => {
   originalElectron = require.cache[electronPath].exports
-  require.cache[electronPath].exports = { app: { getPath: () => tmpdir() } }
+  require.cache[electronPath].exports = { app: { getPath: () => tmpdir(), getAppPath: () => tmpdir() } }
   db = dbm.open(':memory:')
   providerId = repos.saveProvider(db, {
     name: 'Mock',

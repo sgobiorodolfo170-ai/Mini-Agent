@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
 import {
   closeApp,
   launchApp,
-  patchOpenDialog,
   setupProviderAndKey,
   unexpectedErrors
 } from './helpers'
@@ -112,104 +110,53 @@ describe('设置页「会话」分组（会话设置迁入）', () => {
   })
 })
 
+
 describe('设置页「智能任务」目录', () => {
-  it('移除授权目录列表，显示公共默认目录与项目自动授权说明', async () => {
+  it('授权目录两类自动生效：设置页不提供路径配置', async () => {
     const { win, consoleErrors } = ctx
     await win.getByTestId('nav-settings').click()
     await win.getByTestId('settings-section-agent').click()
 
     await win.getByTestId('agent-directory-security').waitFor()
-    await win.getByTestId('agent-default-dir').waitFor()
-    expect(await win.getByTestId('agent-default-dir').textContent()).toContain('未设置')
+    expect(await win.getByTestId('agent-default-dir').count()).toBe(0)
+    expect(await win.getByTestId('agent-default-dir-pick').count()).toBe(0)
+    expect(await win.getByTestId('agent-default-dir-clear').count()).toBe(0)
     expect(await win.getByTestId('agent-authorized-dirs').count()).toBe(0)
     expect(await win.getByTestId('agent-authorized-dir').count()).toBe(0)
     expect(await win.getByTestId('agent-add-dir').count()).toBe(0)
     expect(await win.getByTestId('agent-authorize-working-dir').count()).toBe(0)
-    expect(await win.evaluate(() => window.api.settings.get('agentWorkingDir'))).toBeFalsy()
+    await win.getByText('项目会话授权目录', { exact: true }).waitFor()
     await win.getByText(/自动成为该项目下所有会话的文件读写授权范围/).waitFor()
+    await win.getByText('内置公共目录（独立会话）', { exact: true }).waitFor()
     expect(await win.getByText(/run_command 不受文件目录 guard 限制/).count()).toBe(1)
     expect(await win.getByText(/不属于文件沙箱/).count()).toBeGreaterThan(0)
     expect(await win.getByText(/仍需逐次确认/).count()).toBeGreaterThan(0)
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   })
 
-  it('公共默认目录持久化，供独立会话与工作区文件使用，并可清除', async () => {
-    const { electronApp, win, consoleErrors } = ctx
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-e2e-default-'))
-    try {
-      const file = path.join(dir, 'default.txt')
-      fs.writeFileSync(file, '默认目录内容')
-      await patchOpenDialog(electronApp, dir)
-      await win.getByTestId('nav-settings').click()
-      await win.getByTestId('settings-section-agent').click()
-      await win.getByTestId('agent-default-dir-pick').click()
+  it('独立会话自动落入内置公共目录：写文件免配置直接落盘，文件区包含该目录', async () => {
+    const { win, mock, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
 
-      await expect
-        .poll(() => win.evaluate(() => window.api.settings.get('agentWorkingDir')))
-        .toBe(dir)
-      expect((await win.getByTestId('agent-default-dir').textContent()).trim()).toBe(dir)
-      expect(
-        await win.evaluate(
-          async (target) => (await window.api.workspace.read(target)).content,
-          file
-        )
-      ).toBe('默认目录内容')
-      expect(
-        await win.evaluate(async () =>
-          (await window.api.workspace.roots()).some((root) => root.id === 'dir-default')
-        )
-      ).toBe(true)
+    const workspaceDir = path.join(process.cwd(), 'workspace')
+    const target = path.join(workspaceDir, 'builtin-out.txt')
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('new-conv').click()
+    await win.getByTestId('agent-toggle').click()
+    await win.getByRole('menuitemradio', { name: /完全访问/ }).click()
+    mock.state.agentFile = target
+    await win.getByTestId('chat-input').fill('把结果写入文件')
+    await win.keyboard.press('Enter')
 
-      await win.reload()
-      await win.getByTestId('nav-settings').click()
-      await win.getByTestId('settings-section-agent').click()
-      expect((await win.getByTestId('agent-default-dir').textContent()).trim()).toBe(dir)
-
-      await win.getByTestId('agent-default-dir-clear').click()
-      await expect
-        .poll(() => win.evaluate(() => window.api.settings.get('agentWorkingDir')))
-        .toBeNull()
-      expect(await win.getByTestId('agent-default-dir').textContent()).toContain('未设置')
-      expect(
-        await win.evaluate(async () =>
-          (await window.api.workspace.roots()).some((root) => root.id === 'dir-default')
-        )
-      ).toBe(false)
-      expect(unexpectedErrors(consoleErrors)).toEqual([])
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('公共默认目录保存失败时回滚界面与 store', async () => {
-    const { electronApp, win, consoleErrors } = ctx
-    const originalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-e2e-default-original-'))
-    const nextDir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-e2e-default-next-'))
-    try {
-      await patchOpenDialog(electronApp, originalDir)
-      await win.getByTestId('nav-settings').click()
-      await win.getByTestId('settings-section-agent').click()
-      await win.getByTestId('agent-default-dir-pick').click()
-      await expect
-        .poll(() => win.evaluate(() => window.api.settings.get('agentWorkingDir')))
-        .toBe(originalDir)
-
-      await electronApp.evaluate(({ ipcMain }) => {
-        ipcMain.removeHandler('settings:set')
-        ipcMain.handle('settings:set', async () => {
-          throw new Error('模拟持久化失败')
-        })
-      })
-      await patchOpenDialog(electronApp, nextDir)
-      await win.getByTestId('agent-default-dir-pick').click()
-      await win.getByRole('alert').filter({ hasText: '模拟持久化失败' }).waitFor()
-      expect((await win.getByTestId('agent-default-dir').textContent()).trim()).toBe(originalDir)
-      expect(await win.evaluate(() => window.api.settings.get('agentWorkingDir'))).toBe(originalDir)
-      expect(unexpectedErrors(consoleErrors)).toEqual([])
-    } finally {
-      fs.rmSync(originalDir, { recursive: true, force: true })
-      fs.rmSync(nextDir, { recursive: true, force: true })
-    }
+    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+    expect(fs.readFileSync(target, 'utf8')).toBe('E2E写入内容')
+    expect(
+      await win.evaluate(async () =>
+        (await window.api.workspace.roots()).some((root) => root.id === 'dir-default')
+      )
+    ).toBe(true)
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+    fs.rmSync(target, { force: true })
   })
 })
 

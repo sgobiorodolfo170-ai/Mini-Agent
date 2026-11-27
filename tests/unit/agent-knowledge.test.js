@@ -16,7 +16,7 @@ let requests
 beforeEach(() => {
   originalElectron = require.cache[electronPath].exports
   require.cache[electronPath].exports = {
-    app: { getPath: () => tmpdir() },
+    app: { getPath: () => tmpdir(), getAppPath: () => tmpdir() },
     clipboard: { readText: () => '', writeText: () => {} },
     shell: { openExternal: async () => {} }
   }

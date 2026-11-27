@@ -42,3 +42,6 @@ NVIDIA Corporation/
 # 本地调试截图（工具/会话产物，不属于交付物）
 .tmp-*.png
 2026*.png
+
+# 内置公共目录（独立会话授权兜底，运行产物）
+workspace/

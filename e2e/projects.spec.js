@@ -247,16 +247,18 @@ describe('项目工作目录', () => {
     }
   })
 
-  it('设置页移除授权目录列表，显示项目继承与公共默认目录', async () => {
+  it('设置页移除授权目录列表与路径配置，显示项目继承与内置公共目录', async () => {
     const win = ctx.win
     await win.getByTestId('nav-settings').click()
     await win.getByTestId('settings-section-agent').click()
-    await win.getByTestId('agent-default-dir').waitFor()
+    expect(await win.getByTestId('agent-default-dir').count()).toBe(0)
+    expect(await win.getByTestId('agent-default-dir-pick').count()).toBe(0)
     expect(await win.getByTestId('agent-authorized-dirs').count()).toBe(0)
     expect(await win.getByTestId('agent-add-dir').count()).toBe(0)
     expect(await win.getByTestId('agent-authorize-working-dir').count()).toBe(0)
     await win.getByText('项目会话授权目录', { exact: true }).waitFor()
     await win.getByText(/自动成为该项目下所有会话的文件读写授权范围/).waitFor()
+    await win.getByText('内置公共目录（独立会话）', { exact: true }).waitFor()
     expect(unexpectedErrors(ctx.consoleErrors)).toEqual([])
   })
 })

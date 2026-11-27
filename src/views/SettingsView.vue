@@ -28,7 +28,6 @@ const section = computed({
 
 // ---------- 初始化同步（F09）：表单跟随 store 初始化完成再取值，避免默认值覆盖已存配置 ----------
 const hotkeys = ref({ quick: 'Alt+Space', selection: 'Alt+Q', capture: 'Alt+S' })
-const defaultDir = ref('')
 const maxSteps = ref(15)
 const webSearchProvider = ref('auto')
 const tavilyApiKey = ref('')
@@ -63,7 +62,6 @@ function showMcpDiagnostics(result) {
 
 async function syncFromStore() {
   hotkeys.value = { ...settings.hotkeys }
-  defaultDir.value = String(settings.settings.agentWorkingDir || '')
   maxSteps.value = Number(settings.settings.agentMaxSteps) || 15
   webSearchProvider.value = settings.settings.webSearchProvider || 'auto'
   tavilyApiKey.value = settings.settings.tavilyApiKey || ''
@@ -390,43 +388,6 @@ async function saveHotkeys() {
   }
 }
 
-// ---------- 智能任务目录 ----------
-const savingDefaultDir = ref(false)
-
-async function persistDefaultDir(next) {
-  if (savingDefaultDir.value) return false
-  const value = String(next || '').trim() || null
-  const previous = defaultDir.value
-  const previousSetting = settings.settings.agentWorkingDir
-  savingDefaultDir.value = true
-  defaultDir.value = value || ''
-  try {
-    await settings.set('agentWorkingDir', value)
-    ui.toast(value ? '公共默认目录已保存' : '已清除公共默认目录', 'success')
-    return true
-  } catch (e) {
-    defaultDir.value = previous
-    settings.settings.agentWorkingDir = previousSetting
-    ui.toast('默认目录保存失败：' + String((e && e.message) || e), 'error')
-    return false
-  } finally {
-    savingDefaultDir.value = false
-  }
-}
-
-async function pickDefaultDir() {
-  if (savingDefaultDir.value) return
-  try {
-    const dir = await window.api.dialog.pickDir()
-    if (dir) await persistDefaultDir(dir)
-  } catch (e) {
-    ui.toast('选择目录失败：' + String((e && e.message) || e), 'error')
-  }
-}
-
-async function clearDefaultDir() {
-  await persistDefaultDir(null)
-}
 // 编辑即保存：普通字段直接落库
 function saveAgent() {
   settings.set('agentMaxSteps', Number(maxSteps.value) || 15)
@@ -1343,40 +1304,15 @@ async function openLogFolder() {
             <div class="space-y-3 max-w-2xl">
               <div class="card p-4 space-y-3" data-testid="agent-directory-security">
                 <div>
-                  <span class="field-label">公共默认目录（独立会话）</span>
-                  <div class="mt-2 flex items-center gap-2 flex-wrap">
-                    <span
-                      class="text-sm font-mono break-all flex-1 min-w-0"
-                      data-testid="agent-default-dir"
-                    >
-                      {{ defaultDir || '未设置（独立会话无文件读写授权）' }}
-                    </span>
-                    <button
-                      class="btn-secondary shrink-0"
-                      :disabled="savingDefaultDir"
-                      data-testid="agent-default-dir-pick"
-                      @click="pickDefaultDir"
-                    >
-                      选择目录
-                    </button>
-                    <button
-                      v-if="defaultDir"
-                      class="btn-compact shrink-0"
-                      :disabled="savingDefaultDir"
-                      data-testid="agent-default-dir-clear"
-                      @click="clearDefaultDir"
-                    >
-                      清除
-                    </button>
-                  </div>
-                  <p class="field-help mt-2">
-                    未绑定项目的会话共用此目录，作为文件读写授权范围和命令工作目录。授权包含子目录；留空时不允许文件读写，命令在系统用户主目录执行。
-                  </p>
-                </div>
-                <div class="border-t border-line-subtle pt-3">
                   <span class="field-label">项目会话授权目录</span>
                   <p class="field-help mt-1">
                     在会话列表「项目」中添加的目录，自动成为该项目下所有会话的文件读写授权范围和命令工作目录，无需另行设置。
+                  </p>
+                </div>
+                <div class="border-t border-line-subtle pt-3">
+                  <span class="field-label">内置公共目录（独立会话）</span>
+                  <p class="field-help mt-1">
+                    独立会话（非项目内新建）自动落入应用内置公共目录：安装目录内 workspace，随应用自动创建，无需配置；与项目目录受同一套四级权限约束。
                   </p>
                 </div>
               </div>
@@ -1399,7 +1335,7 @@ async function openLogFolder() {
                   />
                 </label>
                 <p class="field-help mt-1">
-                  项目会话使用会话页「项目」中添加的目录；独立会话使用上方公共默认目录。均未配置时，命令在系统用户主目录执行。
+                  项目会话使用会话页「项目」中添加的目录；独立会话使用内置公共目录（安装目录内 workspace）。
                 </p>
               </div>
               <div class="max-w-2xl rounded-lg border border-line-subtle bg-panel p-3">

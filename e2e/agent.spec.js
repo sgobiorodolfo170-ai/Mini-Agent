@@ -36,7 +36,6 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     await win.getByTestId('project-pick').click()
     await win.getByTestId('project-confirm').click()
     await win.locator('[data-testid="project-item"] [data-testid="project-new-conv"]').click()
-    expect(await win.evaluate(() => window.api.settings.get('agentWorkingDir'))).toBeFalsy()
     mock.state.agentFile = path.join(dir, 'e2e-out.txt')
 
     // 变更前确认：写入工具必须弹窗审批
@@ -66,20 +65,12 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
   })
 
   it('完全访问：写入不再逐次确认，直接执行并留下权限来源审计', async () => {
-    const { electronApp, win, mock, consoleErrors } = ctx
+    const { win, mock, consoleErrors } = ctx
     await setupProviderAndKey(win, mock.url, 'sk-good')
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-agent-full-'))
-    await patchOpenDialog(electronApp, dir)
-    await win.getByTestId('nav-settings').click()
-    await win.getByTestId('settings-section-agent').click()
-    await win.getByTestId('agent-default-dir-pick').click()
-    await win.waitForFunction(
-      (value) =>
-        document.querySelector('[data-testid="agent-default-dir"]')?.textContent.trim() === value,
-      dir
-    )
-    mock.state.agentFile = path.join(dir, 'full-out.txt')
+    // 独立会话自动落入内置公共目录（安装目录内 workspace），无需任何配置
+    const workspaceDir = path.join(process.cwd(), 'workspace')
+    mock.state.agentFile = path.join(workspaceDir, 'full-out.txt')
     // 完全访问用例：写入后追加一条普通命令，验证免确认直接执行
     mock.state.agentCommand = true
 
@@ -103,24 +94,15 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     await win.getByText('run_command').first().waitFor({ timeout: 15000 })
 
     expect(unexpectedErrors(consoleErrors)).toEqual([])
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(mock.state.agentFile, { force: true })
   })
 
   it('计划模式：写入直接拒绝、不弹确认卡并落审计', async () => {
-    const { electronApp, win, mock, consoleErrors } = ctx
+    const { win, mock, consoleErrors } = ctx
     await setupProviderAndKey(win, mock.url, 'sk-good')
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-agent-plan-'))
-    await patchOpenDialog(electronApp, dir)
-    await win.getByTestId('nav-settings').click()
-    await win.getByTestId('settings-section-agent').click()
-    await win.getByTestId('agent-default-dir-pick').click()
-    await win.waitForFunction(
-      (value) =>
-        document.querySelector('[data-testid="agent-default-dir"]')?.textContent.trim() === value,
-      dir
-    )
-    mock.state.agentFile = path.join(dir, 'plan-out.txt')
+    const workspaceDir = path.join(process.cwd(), 'workspace')
+    mock.state.agentFile = path.join(workspaceDir, 'plan-out.txt')
 
     await win.getByTestId('nav-chat').click()
     await win.getByTestId('new-conv').click()
@@ -143,7 +125,6 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     })
 
     expect(unexpectedErrors(consoleErrors)).toEqual([])
-    fs.rmSync(dir, { recursive: true, force: true })
   })
 
   it('变更前确认：拒绝后不落盘，任务正常收尾', async () => {
@@ -178,6 +159,5 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     expect(fs.existsSync(mock.state.agentFile)).toBe(false)
 
     expect(unexpectedErrors(consoleErrors)).toEqual([])
-    fs.rmSync(dir, { recursive: true, force: true })
   })
 })

@@ -401,7 +401,7 @@ describe('Agent 首流挂起', () => {
 
   beforeEach(() => {
     originalElectron = require.cache[electronPath].exports
-    require.cache[electronPath].exports = { app: { getPath: () => tmpdir() } }
+    require.cache[electronPath].exports = { app: { getPath: () => tmpdir(), getAppPath: () => tmpdir() } }
     const db = dbm.get()
     const providerId = repos.saveProvider(db, {
       name: 'Mock',

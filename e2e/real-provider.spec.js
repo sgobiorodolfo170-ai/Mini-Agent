@@ -1,8 +1,7 @@
 import path from 'path'
 import fs from 'fs'
-import os from 'os'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { closeApp, launchApp, patchOpenDialog, unexpectedErrors } from './helpers'
+import { closeApp, launchApp, unexpectedErrors } from './helpers'
 
 // Real-provider E2E against 端砚 (docs/test-提供商.md). Config is parsed from
 // the file so no credentials live in code. Note: the relay rate-limits hard
@@ -146,22 +145,12 @@ describe('端砚真实提供商全链路（docs/test-提供商.md）', () => {
   })
 
   it('Agent 真实工具调用：write_file 确认后落盘', { timeout: 300000 }, async () => {
-    const { electronApp, win, consoleErrors } = ctx
+    const { win, consoleErrors } = ctx
     await configureRealProvider(win)
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-real-agent-'))
-    await patchOpenDialog(electronApp, dir)
-    await win.getByTestId('nav-settings').click()
-    // 独立会话使用「智能任务」中的公共默认目录
-    await win.getByTestId('settings-section-agent').click()
-    await win.getByTestId('agent-default-dir-pick').click()
-    await win.waitForFunction(
-      (value) =>
-        document.querySelector('[data-testid="agent-default-dir"]')?.textContent.trim() === value,
-      dir
-    )
-
-    const target = path.join(dir, 'real-e2e.txt')
+    // 独立会话自动落入内置公共目录（安装目录内 workspace），无需配置
+    const workspaceDir = path.join(process.cwd(), 'workspace')
+    const target = path.join(workspaceDir, 'real-e2e.txt')
     await win.getByTestId('nav-chat').click()
     await win.getByTestId('agent-toggle').click()
     // 自主模式下写入免确认（落地方案 D2）；等确认卡已不可能出现，改在「变更前确认」下等卡
@@ -169,7 +158,7 @@ describe('端砚真实提供商全链路（docs/test-提供商.md）', () => {
     await win
       .getByTestId('chat-input')
       .fill(
-        `请使用 write_file 工具，在目录 ${dir} 下创建文件 real-e2e.txt，文件内容为：E2E真实验证。写完后回复：完成。`
+        `请使用 write_file 工具，在目录 ${workspaceDir} 下创建文件 real-e2e.txt，文件内容为：E2E真实验证。写完后回复：完成。`
       )
     await win.keyboard.press('Enter')
 
@@ -180,7 +169,7 @@ describe('端砚真实提供商全链路（docs/test-提供商.md）', () => {
     await win.getByText('生成中…').waitFor({ state: 'detached', timeout: 180000 })
 
     expect(fs.readFileSync(target, 'utf8')).toContain('E2E真实验证')
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(target, { force: true })
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   })
 })

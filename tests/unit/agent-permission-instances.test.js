@@ -177,9 +177,11 @@ const approve = (allow) => agent.respondConfirm({ requestId: pendingApproval().a
 
 beforeEach(() => {
   originalElectron = require.cache[electronPath].exports
-  require.cache[electronPath].exports = { app: { getPath: () => tmpdir() } }
+  require.cache[electronPath].exports = { app: { getPath: () => tmpdir(), getAppPath: () => tmpdir() } }
   db = dbm.open(':memory:')
-  workDir = fs.mkdtempSync(path.join(tmpdir(), 'miniagent-perm-instances-'))
+  // 独立会话授权目录 = 内置公共目录（stub 的 getAppPath 指向系统临时目录 → tmpdir/workspace）
+  workDir = path.join(tmpdir(), 'workspace')
+  fs.mkdirSync(workDir, { recursive: true })
   outsideDir = fs.mkdtempSync(path.join(tmpdir(), 'miniagent-perm-outside-'))
   const providerId = repos.saveProvider(db, {
     name: 'Mock',
@@ -191,7 +193,6 @@ beforeEach(() => {
     label: 'key',
     secretEnc: 'plain:' + Buffer.from('key').toString('base64')
   })
-  repos.setSetting(db, 'agentWorkingDir', workDir)
 })
 
 afterEach(async () => {

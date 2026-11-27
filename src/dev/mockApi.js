@@ -48,7 +48,6 @@ function install() {
       chatListWidth: 240,
       showBall: true,
       closeToTray: true,
-      agentWorkingDir: null,
       agentMaxSteps: 15,
       webSearchProvider: 'auto',
       tavilyApiKey: null,

@@ -16,7 +16,7 @@ let originalElectron
 
 beforeEach(() => {
   originalElectron = require.cache[electronPath].exports
-  require.cache[electronPath].exports = { app: { getPath: () => tmpdir() } }
+  require.cache[electronPath].exports = { app: { getPath: () => tmpdir(), getAppPath: () => tmpdir() } }
   db = dbm.open(':memory:')
   const providerId = repos.saveProvider(db, {
     name: 'Mock',

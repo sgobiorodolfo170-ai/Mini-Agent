@@ -1,4 +1,3 @@
-const os = require('os')
 const fs = require('fs')
 const { createHash } = require('node:crypto')
 const { transaction, canonicalJson, remoteError } = require('../remote/protocol')
@@ -40,6 +39,7 @@ const { readMemoryFile } = require('./memory')
 const { parseMcpServersDetailed } = require('./mcp-client')
 const runtimeLog = require('../runtime-log')
 const { getHub } = require('../events/hub')
+const { getBuiltinWorkspaceDir } = require('../sys/workspace-dir')
 const { parseHooks, applyHooks } = require('../events/hooks')
 const { normalizeMandate, deriveSubMandate, authorizeToolCall } = require('./mandate')
 const {
@@ -288,17 +288,18 @@ function resolveProjectPath(db, conversationId) {
   }
 }
 
-// 项目会话继承项目目录；独立会话使用公共默认目录，未配置时不自动授权主目录。
-function resolveAuthorizedDirs(db, conversationId, settings, workspacePath = null) {
-  const root = resolveProjectPath(db, conversationId) || settings?.agentWorkingDir
-  const dirs = typeof root === 'string' && root.trim() ? [root] : []
+// 授权目录两类：项目会话用项目目录；独立会话用内置公共目录（安装目录内 workspace，应用代建）。
+// 两者受同一套四级权限约束；worktree 隔离路径按原样叠加。
+function resolveAuthorizedDirs(db, conversationId, workspacePath = null) {
+  const root = resolveProjectPath(db, conversationId) || getBuiltinWorkspaceDir()
+  const dirs = [root]
   if (workspacePath) dirs.push(workspacePath)
   return dirs
 }
 
-// 命令执行目录：会话所属项目目录 → 公共默认目录 → 用户主目录。
-function resolveWorkingDir(db, conversationId, settings) {
-  return resolveProjectPath(db, conversationId) || settings?.agentWorkingDir || os.homedir()
+// 命令执行目录：会话所属项目目录 → 内置公共目录。
+function resolveWorkingDir(db, conversationId) {
+  return resolveProjectPath(db, conversationId) || getBuiltinWorkspaceDir()
 }
 
 async function withKeyRetry(db, provider, fn) {
@@ -1042,7 +1043,7 @@ async function launchQueuedRunInner(db, runId) {
   })
   const settings = repos.getAllSettings(db)
   const checkpoint = loadCheckpoint(db, runId)
-  const baseDirs = resolveAuthorizedDirs(db, conversationId, settings)
+  const baseDirs = resolveAuthorizedDirs(db, conversationId)
   const state = {
     ac: new AbortController(),
     stopped: false,
@@ -1370,12 +1371,12 @@ async function doAgentRun({
   const electron = require('electron')
   const worktreePath =
     workspaceInfo && workspaceInfo.mode === 'worktree' ? workspaceInfo.path : null
-  const authorizedDirs = resolveAuthorizedDirs(db, conversationId, settings, worktreePath)
+  const authorizedDirs = resolveAuthorizedDirs(db, conversationId, worktreePath)
   const mcpConfig = parseMcpServersDetailed(settings.agentMcpServers)
   reportMcpDiagnostics(mcpConfig.diagnostics)
   const ctx = {
     authorizedDirs,
-    workingDir: worktreePath || resolveWorkingDir(db, conversationId, settings),
+    workingDir: worktreePath || resolveWorkingDir(db, conversationId),
     clipboard: electron.clipboard,
     shell: electron.shell,
     todo: repos.getRun(db, runId)?.todo || { seq: 0, items: [] },

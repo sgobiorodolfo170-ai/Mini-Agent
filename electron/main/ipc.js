@@ -27,6 +27,7 @@ const { getHub } = require('./events/hub')
 const { parseHooks, runHooks, STAGES, ACTIONS } = require('./events/hooks')
 const runtimeLog = require('./runtime-log')
 const { parseMcpServersDetailed } = require('./agent/mcp-client')
+const { getBuiltinWorkspaceDir } = require('./sys/workspace-dir')
 
 // 校验结果只回传稳定诊断元数据，不回传 command、args、env 等配置正文。
 function validateMcpConfig(raw) {
@@ -294,21 +295,18 @@ function registerIpc(ctx) {
   h('chat:searchMessages', (o) => repos.searchMessages(dbm.get(), o || {}))
   h('conversations:messages', (id) => repos.listMessages(dbm.get(), id).map(gateway.msgOut))
 
-  // 工作区文件：浏览 / 读取 / 保存，路径限制在项目工作目录与公共默认目录内
+  // 工作区文件：浏览 / 读取 / 保存，路径限制在项目工作目录与内置公共目录内
   const workspaceRoots = () => {
     const db = dbm.get()
     const projects = repos.listProjects(db).map((p) => ({ id: p.id, name: p.name, path: p.path }))
-    const defaultDir = repos.getSetting(db, 'agentWorkingDir')
-    const extra =
-      typeof defaultDir === 'string' && defaultDir.trim()
-        ? [
-            {
-              id: 'dir-default',
-              name: pathMod.basename(defaultDir) || defaultDir,
-              path: defaultDir
-            }
-          ]
-        : []
+    const builtin = getBuiltinWorkspaceDir()
+    const extra = [
+      {
+        id: 'dir-default',
+        name: pathMod.basename(builtin) || builtin,
+        path: builtin
+      }
+    ]
     return [...projects, ...extra]
   }
   const assertWorkspace = (target) => {
@@ -320,7 +318,7 @@ function registerIpc(ctx) {
         p
       )
     ) {
-      throw new Error('路径不在项目工作区或公共默认目录内：' + p)
+      throw new Error('路径不在项目工作区或内置公共目录内：' + p)
     }
     return p
   }

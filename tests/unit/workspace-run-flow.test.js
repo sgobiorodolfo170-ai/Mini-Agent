@@ -66,7 +66,7 @@ async function approveWorkspacePlan() {
 
 beforeEach(() => {
   originalElectron = require.cache[electronPath].exports
-  require.cache[electronPath].exports = { app: { getPath: () => os.tmpdir() } }
+  require.cache[electronPath].exports = { app: { getPath: () => os.tmpdir(), getAppPath: () => os.tmpdir() } }
   db = dbm.open(':memory:')
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miniagent-wt-run-'))
   repo = path.join(dir, 'repo')
