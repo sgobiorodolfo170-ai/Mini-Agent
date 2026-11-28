@@ -229,13 +229,15 @@ function ensureStubHelper() {
 // e2e 沙箱就绪条件：交换目录存在（isReady 三件套之一）且沙箱账号在线（本机已安装）
 const sandboxE2eReady =
   fs.existsSync('C:\\ProgramData\\MiniAgentSandbox') &&
-  spawnSync('net.exe', ['user', 'MiniAgentSandbox'], { windowsHide: true }).status === 0
+  spawnSync('net.exe', ['user', 'MiniAgentSandbox'], { windowsHide: true }).status === 0 &&
+  spawnSync('net.exe', ['user', 'MiniAgentSandboxNet'], { windowsHide: true }).status === 0
 
 function seedSandbox(userData) {
   const dir = path.join(userData, 'sandbox')
   fs.mkdirSync(dir, { recursive: true })
   fs.copyFileSync(ensureStubHelper(), path.join(dir, 'sandbox-helper.exe'))
   fs.writeFileSync(path.join(dir, 'offline.password'), 'e2e-stub')
+  fs.writeFileSync(path.join(dir, 'net.password'), 'e2e-stub')
 }
 
 describe.skipIf(!sandboxE2eReady)('命令沙箱（阶段 2：语义切换 + 沙箱审计）', () => {
@@ -317,6 +319,36 @@ describe.skipIf(!sandboxE2eReady)('命令沙箱（阶段 2：语义切换 + 沙�
     await win.keyboard.press('Enter')
 
     // 全程无确认卡：write_file 免确认 + run_command 免确认（full 档语义与沙箱无关）
+    await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
+    expect(await win.getByRole('dialog').count()).toBe(0)
+
+    await win.getByTestId('nav-agent').click()
+    await win.getByTestId('agent-run').click()
+    await win.getByText('确认方式：permission:full').first().waitFor({ timeout: 15000 })
+    await win.getByText('沙箱内').first().waitFor({ timeout: 15000 })
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+    fs.rmSync(mock.state.agentFile, { force: true })
+  }, 60000)
+
+  it('完全访问 + 联网档：联网命令免确认直跑（路由联网账号，端口级放行档）', async () => {
+    const { win, mock, userData, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+    seedSandbox(userData)
+    const workspaceDir = path.join(process.cwd(), 'workspace')
+    mock.state.agentFile = path.join(workspaceDir, 'sandbox-p3-net.txt')
+    mock.state.agentCommand = true
+    mock.state.agentCommandText = 'curl --version'
+    await win.evaluate(() => window.api.settings.set('agentCommandSandbox', 'on'))
+    await win.evaluate(() => window.api.settings.set('agentCommandSandboxNet', 'on'))
+
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('new-conv').click()
+    await win.getByTestId('agent-toggle').click()
+    await win.getByRole('menuitemradio', { name: /完全访问/ }).click()
+    await win.getByTestId('chat-input').fill('查一下版本')
+    await win.keyboard.press('Enter')
+
+    // 全程无确认卡：联网档可用时联网命令降回 side_effect，full 档自动放行
     await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
     expect(await win.getByRole('dialog').count()).toBe(0)
 

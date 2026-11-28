@@ -80,17 +80,20 @@ describe('ensureDirAcl（授权目录运行时 ACL）', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  it('授予沙箱账号 Modify；含 .git 的目录追加递归只读 deny', () => {
+  it('授予沙箱账号 Modify；含 .git 的目录对双账号递归 deny 写删', () => {
     const gitDir = path.join(dir, '.git')
     fs.mkdirSync(gitDir)
     const spy = vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
     expect(ensureDirAcl(dir)).toBe(true)
     const calls = spy.mock.calls.map((c) => c[1])
     expect(calls[0]).toEqual([dir, '/grant', 'MiniAgentSandbox:(OI)(CI)M'])
-    expect(calls[1]).toEqual([gitDir, '/deny', 'MiniAgentSandbox:(OI)(CI)(WD,AD,WEA,WA,DC,DE)'])
+    // 阶段 3：联网账号同步授权（best-effort）
+    expect(calls[1]).toEqual([dir, '/grant', 'MiniAgentSandboxNet:(OI)(CI)M'])
+    expect(calls[2]).toEqual([gitDir, '/deny', 'MiniAgentSandbox:(OI)(CI)(WD,AD,WEA,WA,DC,DE)'])
+    expect(calls[3]).toEqual([gitDir, '/deny', 'MiniAgentSandboxNet:(OI)(CI)(WD,AD,WEA,WA,DC,DE)'])
     // 幂等：已授权目录不再重复调用 icacls
     expect(ensureDirAcl(dir)).toBe(true)
-    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy).toHaveBeenCalledTimes(4)
   })
 
   it('目录删除重建后缓存过期，重新执行 icacls（按创建时间检测）', () => {
@@ -102,18 +105,19 @@ describe('ensureDirAcl（授权目录运行时 ACL）', () => {
     const statSpy = vi.spyOn(fs, 'statSync').mockReturnValue({ ...real, birthtimeMs: real.birthtimeMs + 1 })
     expect(ensureDirAcl(dir)).toBe(true)
     expect(spy.mock.calls.length).toBeGreaterThan(firstRunCalls)
-    // 新创建时间已入缓存：再次调用不再重复 icacls
+    // 新创建时间已入缓存：再次调用不再重复 icacls（双账号授权每次 +2）
     expect(ensureDirAcl(dir)).toBe(true)
-    expect(spy.mock.calls.length).toBe(firstRunCalls + 1)
+    expect(spy.mock.calls.length).toBe(firstRunCalls + 2)
     statSpy.mockRestore()
   })
 
-  it('.git 为 worktree 指针文件时按文件 deny', () => {
+  it('.git 为 worktree 指针文件时双账号按文件 deny', () => {
     const gitFile = path.join(dir, '.git')
     fs.writeFileSync(gitFile, 'gitdir: ../.git/worktrees/x', 'utf8')
     const spy = vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
     expect(ensureDirAcl(dir)).toBe(true)
-    expect(spy.mock.calls[1][1]).toEqual([gitFile, '/deny', 'MiniAgentSandbox:(WD,AD,WEA,WA,DE)'])
+    expect(spy.mock.calls[2][1]).toEqual([gitFile, '/deny', 'MiniAgentSandbox:(WD,AD,WEA,WA,DE)'])
+    expect(spy.mock.calls[3][1]).toEqual([gitFile, '/deny', 'MiniAgentSandboxNet:(WD,AD,WEA,WA,DE)'])
   })
 
   it('icacls 失败返回 false（fail closed 方向）', () => {
@@ -185,5 +189,34 @@ describe('isUsable（沙箱账号可用性，阶段 2）', () => {
     expect(isUsable()).toBe(false)
     resetUsability()
     expect(isUsable()).toBe(true)
+  })
+
+  it('阶段 3：联网账号独立探测——离线可用而联网账号缺失时，net 路由 fail closed', async () => {
+    vi.spyOn(cp, 'spawnSync').mockImplementation((_exe, args) => {
+      const name = Array.isArray(args) ? args[1] : ''
+      return name === 'MiniAgentSandboxNet' ? { status: 2 } : { status: 0 }
+    })
+    fs.writeFileSync(helperFile, 'stub')
+    fs.writeFileSync(pwFile, 'stub')
+    expect(isUsable()).toBe(true)
+    expect(isUsable('net')).toBe(false)
+    const r = await run({ command: 'curl --version', cwd: tmpdir(), timeoutMs: 5000, account: 'net' })
+    expect(r.failClosed).toBe(true)
+    expect(r.output).toContain('沙箱联网账号不可用')
+  })
+
+  it('阶段 3：账号探测按账号名分别缓存，互不串扰', () => {
+    vi.spyOn(cp, 'spawnSync').mockImplementation((_exe, args) => {
+      const name = Array.isArray(args) ? args[1] : ''
+      return name === 'MiniAgentSandboxNet' ? { status: 2 } : { status: 0 }
+    })
+    fs.writeFileSync(helperFile, 'stub')
+    fs.writeFileSync(pwFile, 'stub')
+    expect(isUsable('net')).toBe(false)
+    expect(isUsable()).toBe(true)
+    // 反向重置后 net 恢复（探测结果重新拉起）
+    resetUsability()
+    vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    expect(isUsable('net')).toBe(true)
   })
 })

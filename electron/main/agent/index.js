@@ -33,7 +33,7 @@ const {
 const { decryptSecret } = require('../../store/keys')
 const { broadcast } = require('../notify')
 const { defineTools } = require('./tools')
-const { escalateRisk, redactToolArgs } = require('./guard')
+const { escalateRisk, redactToolArgs, isNetworkOnlyCommand } = require('./guard')
 const sandboxExecutor = require('./sandbox/executor')
 const { runAgentLoop } = require('./loop')
 const { readMemoryFile } = require('./memory')
@@ -1399,8 +1399,11 @@ async function doAgentRun({
     sessionCluster: state.cluster,
     cluster: state.cluster,
     mandate: state.mandate,
-    // 命令沙箱（阶段 1）：'on' 时 run_command 走沙箱账号执行
-    commandSandbox: settings.agentCommandSandbox === 'on' ? 'on' : 'off'
+    // 命令沙箱（阶段 1）：'on' 时 run_command 走沙箱账号执行；
+    // 联网档（阶段 3）：'on' 且沙箱开启时，联网预判命中的命令路由到联网账号
+    commandSandbox: settings.agentCommandSandbox === 'on' ? 'on' : 'off',
+    commandSandboxNet: settings.agentCommandSandboxNet === 'on' ? 'on' : 'off',
+    commandRoute: 'offline'
   }
   // 会话管理：子会话继承本运行的权限等级，不擅自提权。
   // 参数透传与目标会话归属校验集中在 session-bridge，便于单测覆盖。
@@ -1683,6 +1686,18 @@ async function doAgentRun({
       !sandboxExecutor.isUsable()
     ) {
       risk = 'destructive'
+    }
+    // 阶段 3 联网档（D3）：联网预判命中且非破坏性的命令路由到联网沙箱账号（端口级
+    // 放行 80/443/DNS）——联网账号可用时降回 side_effect（confirm/autonomous 不再弹卡）；
+    // 不可用时保持 destructive 逐次确认，批准后执行层 fail closed（引入方案 §3.3/§十）。
+    ctx.commandRoute = 'offline'
+    if (
+      ctx.commandSandboxNet === 'on' &&
+      name === 'run_command' &&
+      isNetworkOnlyCommand((args && args.command) || '', ctx.authorizedDirs)
+    ) {
+      ctx.commandRoute = 'net'
+      if (sandboxExecutor.isUsable('net') && risk === 'destructive') risk = 'side_effect'
     }
     const safeArgs = redactToolArgs(name, args)
     if (name === 'run_plan_confirm') {

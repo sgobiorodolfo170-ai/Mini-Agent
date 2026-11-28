@@ -307,6 +307,15 @@ function escalateRisk(toolName, args, riskLevel, authorizedDirs) {
   return riskLevel
 }
 
+// 阶段 3 联网档路由：命令命中联网预判、且未触碰破坏性黑名单时，才适合路由到联网
+// 沙箱账号（端口级放行 80/443/DNS）。编码/提权/目录外写不属于「联网命令」，不换账号、
+// 不降档——仍走逐次确认（引入方案 §3.3/§十）。
+function isNetworkOnlyCommand(command, authorizedDirs) {
+  const text = String(command || '')
+  if (classifyCommand(text).destructive) return false
+  return outboundReason(text, authorizedDirs) === 'network'
+}
+
 function redactToolArgs(toolName, args) {
   const redact = (value, key = '') => {
     if (/password|passwd|secret|token|apiKey|authorization/i.test(key)) return '[redacted]'
@@ -351,5 +360,6 @@ module.exports = {
   updateFileAllowed,
   classifyCommand,
   escalateRisk,
+  isNetworkOnlyCommand,
   redactToolArgs
 }

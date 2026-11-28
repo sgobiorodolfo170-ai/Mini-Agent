@@ -636,4 +636,77 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
       cleanupSandboxFiles(helperFile, pwFile)
     }
   }, 20000)
+
+  it('阶段 3 联网档：联网预判命中的命令在确认模式下免确认直跑（路由联网账号）', async () => {
+    repos.setSetting(db, 'agentCommandSandbox', 'on')
+    repos.setSetting(db, 'agentCommandSandboxNet', 'on')
+    const { helperFile, pwFile } = seedSandboxFiles()
+    stubSandboxRuntime()
+    try {
+      const cid = seedConversation('confirm')
+      scripted(
+        response({ tool_calls: [tool('run_command', { command: 'curl --version' })] }),
+        response({ content: '完成。' })
+      )
+      const run = await agent.startAgentRun({ conversationId: cid, goal: '查版本', permission: 'confirm' })
+      await waitDone(run.runId)
+      const call = callsOf(run.runId, 'run_command')[0]
+      // 联网档可用：不弹卡（无审批行），确认来源 sandbox，执行标记 sandbox=1
+      expect(db.prepare('SELECT COUNT(*) AS n FROM agent_approvals').get().n).toBe(0)
+      expect(call.confirmed_by).toBe('sandbox')
+      expect(call.sandbox).toBe(1)
+      expect(String(call.result)).toContain('sandbox-ok')
+    } finally {
+      cleanupSandboxFiles(helperFile, pwFile)
+    }
+  }, 20000)
+
+  it('阶段 3 联网档：联网账号不可用时联网命令保持 destructive 逐次确认', async () => {
+    repos.setSetting(db, 'agentCommandSandbox', 'on')
+    repos.setSetting(db, 'agentCommandSandboxNet', 'on')
+    const { helperFile, pwFile } = seedSandboxFiles()
+    stubSandboxRuntime()
+    // 联网账号探测失败（net user 非 0），离线账号正常
+    vi.spyOn(cp, 'spawnSync').mockImplementation((_exe, args) => {
+      const name = Array.isArray(args) ? args[1] : ''
+      return name === 'MiniAgentSandboxNet' ? { status: 2 } : { status: 0 }
+    })
+    try {
+      const cid = seedConversation('confirm')
+      scripted(
+        response({ tool_calls: [tool('run_command', { command: 'curl --version' })] }),
+        response({ content: '已放弃。' })
+      )
+      const run = await agent.startAgentRun({ conversationId: cid, goal: '查版本', permission: 'confirm' })
+      await waitPending('run_command')
+      expect(pendingApproval().risk_level).toBe('destructive')
+      expect(approve(false)).toBe(true)
+      await waitDone(run.runId)
+      expect(callsOf(run.runId, 'run_command')).toEqual([])
+    } finally {
+      cleanupSandboxFiles(helperFile, pwFile)
+    }
+  }, 20000)
+
+  it('阶段 3 联网档：联网档不改写破坏性命令的黑名单裁定（Remove-Item 仍弹卡）', async () => {
+    repos.setSetting(db, 'agentCommandSandbox', 'on')
+    repos.setSetting(db, 'agentCommandSandboxNet', 'on')
+    const { helperFile, pwFile } = seedSandboxFiles()
+    stubSandboxRuntime()
+    try {
+      const cid = seedConversation('autonomous')
+      scripted(
+        response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }),
+        response({ content: '已放弃。' })
+      )
+      const run = await agent.startAgentRun({ conversationId: cid, goal: '删目录', permission: 'autonomous' })
+      await waitPending('run_command')
+      expect(pendingApproval().risk_level).toBe('destructive')
+      expect(approve(false)).toBe(true)
+      await waitDone(run.runId)
+      expect(callsOf(run.runId, 'run_command')).toEqual([])
+    } finally {
+      cleanupSandboxFiles(helperFile, pwFile)
+    }
+  }, 20000)
 })

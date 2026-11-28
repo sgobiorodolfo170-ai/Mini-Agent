@@ -3,6 +3,8 @@ const fs = require('fs')
 const path = require('path')
 
 const SANDBOX_ACCOUNT = 'MiniAgentSandbox'
+// 阶段 3 联网档账号：端口级放行（80/443/DNS），文件边界与离线账号同构（D3/D4）
+const NET_ACCOUNT = 'MiniAgentSandboxNet'
 const SANDBOX_GROUP = 'MiniAgentSandboxUsers'
 const SWAP_DIR = 'C:\\ProgramData\\MiniAgentSandbox'
 
@@ -17,6 +19,10 @@ function helperPath() {
 
 function passwordFile() {
   return path.join(sandboxDir(), 'offline.password')
+}
+
+function netPasswordFile() {
+  return path.join(sandboxDir(), 'net.password')
 }
 
 function setupResultFile() {
@@ -47,11 +53,13 @@ function isReady() {
 
 module.exports = {
   SANDBOX_ACCOUNT,
+  NET_ACCOUNT,
   SANDBOX_GROUP,
   SWAP_DIR,
   sandboxDir,
   helperPath,
   passwordFile,
+  netPasswordFile,
   setupResultFile,
   ensuredDirsFile,
   helperSourcePath,

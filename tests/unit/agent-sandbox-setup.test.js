@@ -21,16 +21,31 @@ describe('SETUP_SCRIPT（提权安装脚本）', () => {
     expect(SETUP_SCRIPT).toContain('New-LocalGroup')
     expect(SETUP_SCRIPT).toContain('Add-LocalGroupMember')
     expect(SETUP_SCRIPT).toContain('New-NetFirewallRule')
-    expect(SETUP_SCRIPT).toContain('-LocalUser $sddl')
+    expect(SETUP_SCRIPT).toContain('-LocalUser $sddlOff')
+    expect(SETUP_SCRIPT).toContain('-LocalUser $sddlNet')
     expect(SETUP_SCRIPT).toContain('Direction Outbound')
     expect(SETUP_SCRIPT).toContain('Direction Inbound')
-    expect(SETUP_SCRIPT).toContain("v4.0.30319\\csc.exe")
+    expect(SETUP_SCRIPT).toContain('v4.0.30319\\\\csc.exe')
     expect(SETUP_SCRIPT).toContain('System.Security')
     expect(SETUP_SCRIPT).toContain('DataProtectionScope]::CurrentUser')
     expect(SETUP_SCRIPT).toContain('*S-1-5-18:(OI)(CI)F')
     expect(SETUP_SCRIPT).toContain('*S-1-5-32-544:(OI)(CI)F')
     expect(SETUP_SCRIPT).toContain('MiniAgentSandbox')
     expect(SETUP_SCRIPT).toContain('setup-result.json')
+  })
+
+  it('联网档账号与端口级放行（阶段 3）：net 账号/密码文件/互补端口段封锁齐全', () => {
+    expect(SETUP_SCRIPT).toContain('MiniAgentSandboxNet')
+    expect(SETUP_SCRIPT).toContain("'net.password'")
+    expect(SETUP_SCRIPT).toContain('net-create')
+    expect(SETUP_SCRIPT).toContain('net-keep')
+    expect(SETUP_SCRIPT).toContain('net-reset')
+    // Windows 防火墙 block 优先于 allow，全禁+放行不可行（OverrideBlockRules 需 IPsec），
+    // 故用互补端口段封锁：未封锁端口即白名单（80/443 + DNS 53）
+    expect(SETUP_SCRIPT).toContain('-RemotePort 1-52,54-79,81-442,444-65535')
+    expect(SETUP_SCRIPT).toContain('-RemotePort 1-52,54-65535')
+    expect(SETUP_SCRIPT).toContain("'firewall-net'")
+    expect(SETUP_SCRIPT).not.toContain('-OverrideBlockRules')
   })
 
   it('幂等语义齐全：账号沿用/重置/重建三分支', () => {

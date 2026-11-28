@@ -13,10 +13,12 @@ const { sanitizeChildEnv } = require('./env')
 const { processRegistry } = require('../../lifecycle')
 const {
   SANDBOX_ACCOUNT,
+  NET_ACCOUNT,
   SWAP_DIR,
   sandboxDir,
   helperPath,
   passwordFile,
+  netPasswordFile,
   ensuredDirsFile,
   isReady
 } = require('./paths')
@@ -64,6 +66,8 @@ function runCapture(exe, args) {
 // 文件必请求该位，deny ACE 命中请求掩码任一位即整体拒绝 → 连读都会被挡（真机验证发现）。
 const DENY_DIR = '(OI)(CI)(WD,AD,WEA,WA,DC,DE)'
 const DENY_FILE = '(WD,AD,WEA,WA,DE)'
+// 阶段 3：离线与联网账号同时授权/deny（联网账号 best-effort——未装联网档时账号不存在，
+// 授权失败可容忍，不影响离线账号的主边界）。
 function ensureDirAcl(dir) {
   if (!dir || !fs.existsSync(dir)) return false
   if (ensuredDirs === null) ensuredDirs = loadEnsuredDirs()
@@ -76,13 +80,15 @@ function ensureDirAcl(dir) {
   }
   if (ensuredDirs.get(key) === birth) return true
   if (!runCapture('icacls.exe', [dir, '/grant', `${SANDBOX_ACCOUNT}:(OI)(CI)M`])) return false
+  runCapture('icacls.exe', [dir, '/grant', `${NET_ACCOUNT}:(OI)(CI)M`])
   const gitPath = path.join(dir, '.git')
   if (fs.existsSync(gitPath)) {
-    const denyArgs = fs.statSync(gitPath).isDirectory()
-      ? [gitPath, '/deny', `${SANDBOX_ACCOUNT}:${DENY_DIR}`]
-      : [gitPath, '/deny', `${SANDBOX_ACCOUNT}:${DENY_FILE}`]
+    const isDir = fs.statSync(gitPath).isDirectory()
+    const denyOff = isDir ? DENY_DIR : DENY_FILE
+    const denyNet = isDir ? DENY_DIR : DENY_FILE
     // deny 失败不阻断：写保护缺失按已知边界记录在案，不放大读
-    runCapture('icacls.exe', denyArgs)
+    runCapture('icacls.exe', [gitPath, '/deny', `${SANDBOX_ACCOUNT}:${denyOff}`])
+    runCapture('icacls.exe', [gitPath, '/deny', `${NET_ACCOUNT}:${denyNet}`])
   }
   ensuredDirs.set(key, birth)
   persistEnsuredDirs()
@@ -122,16 +128,21 @@ function parseHelperLine(stdout) {
   return { ok: true, exitCode: Number.isFinite(exitCode) ? exitCode : -1, timedOut, output }
 }
 
-// 沙箱账号可用性（阶段 2）：isReady 只查文件三件套，账号被删/密码失效时文件仍在。
+// 沙箱账号可用性（阶段 2/3）：isReady 只查文件三件套，账号被删/密码失效时文件仍在。
 // decide() 层（弹卡/免确认）与 executor 层（执行）都要感知，fail closed 口径一致：
 // 账号缺失 → 不免确认、不执行，绝不回退普通权限（引入方案 §3.5）。
+// 阶段 3：offline/net 两个账号各自独立探测（net 账号仅在联网档路由时要求在线）。
 const ACCOUNT_PROBE_TTL = 30000
 const ACCOUNT_DEGRADE_TTL = 60000
-let accountState = { ok: null, checkedAt: 0, degradedUntil: 0 }
+const accountStates = {
+  offline: { ok: null, checkedAt: 0, degradedUntil: 0 },
+  net: { ok: null, checkedAt: 0, degradedUntil: 0 }
+}
 
-function accountExists() {
+function accountExists(account) {
+  const name = account === 'net' ? NET_ACCOUNT : SANDBOX_ACCOUNT
   try {
-    const r = cp.spawnSync('net.exe', ['user', SANDBOX_ACCOUNT], {
+    const r = cp.spawnSync('net.exe', ['user', name], {
       windowsHide: true,
       encoding: 'utf8',
       timeout: 15000
@@ -143,28 +154,35 @@ function accountExists() {
 }
 
 // 账号探测（30s 缓存）；被降级标记后 60s 内直接按不可用处理，到期重新探测（自愈）。
-function accountReady() {
+function accountReady(account = 'offline') {
+  const state = accountStates[account === 'net' ? 'net' : 'offline']
   const now = Date.now()
-  if (now < accountState.degradedUntil) return false
-  if (accountState.ok === null || now - accountState.checkedAt > ACCOUNT_PROBE_TTL) {
-    accountState = { ok: accountExists(), checkedAt: now, degradedUntil: 0 }
+  if (now < state.degradedUntil) return false
+  if (state.ok === null || now - state.checkedAt > ACCOUNT_PROBE_TTL) {
+    state.ok = accountExists(account)
+    state.checkedAt = now
   }
-  return accountState.ok
+  return state.ok
 }
 
 // helper 执行失败（登录失败/异常退出）即降级：下一次决策立即按不可用处理，不等缓存过期
-function markDegraded() {
-  accountState = { ok: false, checkedAt: Date.now(), degradedUntil: Date.now() + ACCOUNT_DEGRADE_TTL }
+function markDegraded(account = 'offline') {
+  const state = accountStates[account === 'net' ? 'net' : 'offline']
+  state.ok = false
+  state.checkedAt = Date.now()
+  state.degradedUntil = Date.now() + ACCOUNT_DEGRADE_TTL
 }
 
-// 决策层与执行层共用的可用性口径：文件三件套 + 账号在线
-function isUsable() {
-  return isReady() && accountReady()
+// 决策层与执行层共用的可用性口径：文件三件套 + 指定账号在线
+function isUsable(account = 'offline') {
+  return isReady() && accountReady(account)
 }
 
 // 测试注入口：清空可用性缓存与降级标记
 function resetUsability() {
-  accountState = { ok: null, checkedAt: 0, degradedUntil: 0 }
+  for (const key of Object.keys(accountStates)) {
+    accountStates[key] = { ok: null, checkedAt: 0, degradedUntil: 0 }
+  }
 }
 
 // 沙箱账号 profile 相关变量由 helper 生成（指向沙箱账号自身目录）；
@@ -180,17 +198,25 @@ const PROFILE_VARS = new Set([
   'PSMODULEPATH'
 ])
 
-function run({ command, cwd, timeoutMs = 60000 }) {
+function run({ command, cwd, timeoutMs = 60000, account = 'offline' }) {
   return new Promise((resolve) => {
     if (!isReady()) {
       return resolve(failClosed('沙箱未就绪（未安装或组件缺失，设置 → 智能任务 → 命令沙箱）'))
     }
-    if (!accountReady()) {
-      return resolve(failClosed('沙箱账号不可用（账号被删除或登录失败）——拒绝执行，不回退普通权限'))
+    if (!accountReady(account)) {
+      const label =
+        account === 'net'
+          ? '沙箱联网账号不可用（联网档未安装或账号被删除）——拒绝执行，不回退普通权限'
+          : '沙箱账号不可用（账号被删除或登录失败）——拒绝执行，不回退普通权限'
+      return resolve(failClosed(label))
     }
     if (!ensureDirAcl(cwd)) {
       return resolve(failClosed('授权目录沙箱 ACL 配置失败（目录非当前用户属主或不可写）'))
     }
+    const acct =
+      account === 'net'
+        ? { name: NET_ACCOUNT, pwfile: netPasswordFile() }
+        : { name: SANDBOX_ACCOUNT, pwfile: passwordFile() }
     const outPath = path.join(
       SWAP_DIR,
       `out-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.txt`
@@ -205,9 +231,9 @@ function run({ command, cwd, timeoutMs = 60000 }) {
       helperPath(),
       [
         '--account',
-        SANDBOX_ACCOUNT,
+        acct.name,
         '--pwfile',
-        passwordFile(),
+        acct.pwfile,
         '--cwd',
         cwd || SWAP_DIR,
         '--out',
@@ -228,7 +254,7 @@ function run({ command, cwd, timeoutMs = 60000 }) {
         const parsed = parseHelperLine(stdout)
         if (!parsed.ok) {
           // helper 层失败（登录失败/exe 损坏/异常退出）→ 降级：后续决策立即按不可用处理
-          markDegraded()
+          markDegraded(account)
           const detail = parsed.error + (err && !err.killed ? `（${String(err.message).slice(0, 120)}）` : '')
           return resolve(failClosed(`helper 执行失败: ${String(detail).slice(0, 300)}`))
         }

@@ -47,6 +47,7 @@ const sandboxEnabled = ref(false)
 const sandboxBusy = ref(false)
 const sandboxInstalled = ref(false)
 const sandboxHint = ref('')
+const sandboxNetEnabled = ref(false)
 
 async function validateMcpConfiguration(raw) {
   if (!window.api.settings || !window.api.settings.validateMcp) {
@@ -77,6 +78,7 @@ async function syncFromStore() {
   computerEnabled.value = settings.settings.computerUseEnabled === true
   // 命令沙箱（阶段 1）：开关与安装状态分离展示
   sandboxEnabled.value = settings.settings.agentCommandSandbox === 'on'
+  sandboxNetEnabled.value = settings.settings.agentCommandSandboxNet === 'on'
   refreshSandboxStatus()
   // 向量模型 CPU 占用档位：未设置或非法值回退最低档
   kbEmbedCpuLevel.value = ['low', 'mid', 'high'].includes(String(settings.settings.kbEmbedCpuLevel))
@@ -517,6 +519,18 @@ async function refreshSandboxStatus() {
   } catch {
     sandboxInstalled.value = false
     sandboxHint.value = ''
+  }
+}
+
+async function toggleSandboxNet() {
+  if (!sandboxEnabled.value) return
+  const value = !sandboxNetEnabled.value
+  try {
+    await window.api.settings.set('agentCommandSandboxNet', value ? 'on' : 'off')
+    sandboxNetEnabled.value = value
+    ui.toast(value ? '沙箱内联网已启用：联网类命令路由到联网沙箱账号（端口级放行）' : '沙箱内联网已停用', 'success')
+  } catch (error) {
+    ui.toast('沙箱内联网设置失败：' + String((error && error.message) || error), 'error')
   }
 }
 
@@ -1420,6 +1434,23 @@ async function openLogFolder() {
                   </button>
                 </div>
                 <p v-if="sandboxHint" class="field-help mt-2" data-testid="sandbox-hint">{{ sandboxHint }}</p>
+                <div class="flex items-center justify-between gap-3 mt-3 pt-3 border-t border-subtle">
+                  <div>
+                    <span class="field-label">沙箱内联网（端口级，实验）</span>
+                    <p class="field-help mt-1">
+                      启用后联网类命令路由到联网沙箱账号 MiniAgentSandboxNet：出站仅放行 HTTP/HTTPS（80/443）与 DNS（53）端口，入站全禁；其余命令仍走断网账号。注意这是端口级边界而非域名白名单——任意域名的 443 端口都可达。
+                    </p>
+                  </div>
+                  <button
+                    class="btn-compact shrink-0"
+                    data-testid="sandbox-net-toggle"
+                    :aria-pressed="sandboxNetEnabled"
+                    :disabled="!sandboxEnabled"
+                    @click="toggleSandboxNet"
+                  >
+                    {{ sandboxNetEnabled ? '已启用' : '启用' }}
+                  </button>
+                </div>
               </div>
               <div class="max-w-md">
                 <label class="block">

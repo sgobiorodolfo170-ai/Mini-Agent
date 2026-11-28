@@ -98,16 +98,17 @@ class RemoteControlManager {
       pairings: this.auth.listPairings()
     })
   }
-  // D7（阶段 2）：远程端只读展示命令沙箱状态；控制开关仍只在桌面设置页。
+  // D7（阶段 2/3）：远程端只读展示命令沙箱状态；控制开关仍只在桌面设置页。
   sandboxStatus() {
     const mode = String(repos.getSetting(this.db, 'agentCommandSandbox') || 'off')
+    const net = String(repos.getSetting(this.db, 'agentCommandSandboxNet') || 'off')
     let installed = false
     try {
       installed = !!sandboxSetup.status().installed
     } catch {
       installed = false
     }
-    return { mode: mode === 'on' ? 'on' : 'off', installed }
+    return { mode: mode === 'on' ? 'on' : 'off', installed, net: net === 'on' }
   }
   getState() {
     return {

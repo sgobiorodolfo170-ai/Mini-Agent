@@ -156,8 +156,9 @@ function defineTools(ctx) {
         // 阶段 0：子进程环境白名单（sandbox/env.js），不继承完整环境防泄密。
         // 阶段 1：命令沙箱启用时改走沙箱账号执行（fail closed：不可用即拒绝，不回退普通执行）。
         const sandboxOn = ctx.commandSandbox === 'on'
+        const routeAccount = ctx.commandRoute === 'net' ? 'net' : 'offline'
         const r = sandboxOn
-          ? await sandboxExecutor.run({ command, cwd: ctx.workingDir, timeoutMs: 60000 })
+          ? await sandboxExecutor.run({ command, cwd: ctx.workingDir, timeoutMs: 60000, account: routeAccount })
           : await runPowerShell(command, ctx.workingDir, 60000, { env: sanitizeChildEnv() })
         // 阶段 2 审计：run_command 是否真实在沙箱内执行（fail closed 结果 sandboxed=false）
         ctx.lastCommandSandboxed = sandboxOn ? r.sandboxed === true : false

@@ -458,11 +458,12 @@ async function loadBootstrap(): Promise<void> {
     if (epoch) streamEpoch.value = epoch
     const seq = Number(field(data, ['snapshot_seq', 'snapshotSeq', 'seq'], 0))
     if (Number.isFinite(seq) && seq > 0) lastSeq.value = seq
-    const sb = data.sandbox as { mode?: unknown; installed?: unknown } | undefined
+    const sb = data.sandbox as { mode?: unknown; installed?: unknown; net?: unknown } | undefined
     if (sb) {
       sandboxStatus.value = {
         mode: sb.mode === 'on' ? 'on' : 'off',
-        installed: sb.installed === true
+        installed: sb.installed === true,
+        net: sb.net === true
       }
     }
   } catch (e) {
@@ -1419,12 +1420,13 @@ const PERMISSION_HINTS: Record<PermissionMode, string> = {
 }
 const permission = ref<PermissionMode>('confirm')
 // D7（阶段 2）：命令沙箱只读状态展示（bootstrap 下发），开关仍只在桌面设置页
-const sandboxStatus = ref<{ mode: string; installed: boolean } | null>(null)
+const sandboxStatus = ref<{ mode: string; installed: boolean; net?: boolean } | null>(null)
 const sandboxText = computed(() => {
   const s = sandboxStatus.value
   if (!s) return '未知'
   if (s.mode !== 'on') return '关闭'
-  return s.installed ? '已启用（已安装）' : '已启用（未安装）'
+  const base = s.installed ? '已启用（已安装）' : '已启用（未安装）'
+  return s.net ? base + ' · 联网档：开' : base + ' · 联网档：关'
 })
 const cluster = ref(false)
 const messagesEl = ref<HTMLElement | null>(null)
