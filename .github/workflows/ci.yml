@@ -6,8 +6,10 @@ on:
 
 jobs:
   test:
-    # 应用是 Windows 专属（划词/PowerShell 工具/托盘/NSIS），测试也含 Windows 真实路径
+    # 应用是 Windows 专属（划词/PowerShell 工具/托盘/NSIS），测试也含 Windows 真实路径；
+    # 上限防止 runner 上 Electron E2E 卡死烧满默认 6 小时（超时结束后日志才会发布，便于定位）
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
