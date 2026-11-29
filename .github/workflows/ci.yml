@@ -40,48 +40,17 @@ jobs:
       - run: npm run format
       - run: npm run lint
       - run: npm run test:coverage
-      # Electron/Chromium 在 runner 默认步骤上下文与 Server 2025 镜像上初始化挂死（僵尸进程零输出、
-      # userData 永不创建）：e2e 全程经 PsExec 投到活跃控制台会话（session 2）运行；
-      # 本步骤先用两阶段探针（裸启动 + playwright 管道）验证启动路径，失败快速失败
-      - name: Probe electron launch inside interactive session (psexec -i 2)
+      # Electron/Chromium 在 Server 2025 镜像上初始化挂起；固定 Windows 2022 后直接运行，
+      # 先裸启动并确认运行日志落盘，再执行 mock E2E。
+      - name: Probe electron launch
         run: |
-          $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri "https://download.sysinternals.com/files/PSTools.zip" -OutFile pstools.zip
-          Expand-Archive pstools.zip -DestinationPath 'C:\pstools' -Force
           Get-ChildItem 'node_modules\electron\dist' -Recurse -File | Unblock-File
-          $nodeDir = Split-Path (Get-Command node).Source
-          $cmd = "set PATH=$nodeDir;C:\openblas\bin;%PATH%&& set CMAKE_PREFIX_PATH=$env:CMAKE_PREFIX_PATH&& set ELECTRON_ENABLE_LOGGING=1&& set MINIAGENT_E2E_ELECTRON_ARGS=--disable-gpu --no-sandbox&& node e2e/fixtures/electron-launch-probe.cjs > probe-s2.txt 2>&1"
-          & 'C:\pstools\PsExec64.exe' -accepteula -i 2 -d -w D:\a\Mini-Agent\Mini-Agent cmd /c $cmd
-          $deadline = (Get-Date).AddMinutes(6)
-          $done = $false
-          while ((Get-Date) -lt $deadline) {
-            if ((Test-Path probe-s2.txt) -and ((Get-Content probe-s2.txt -Raw) -match "PROBE_RESULT")) { $done = $true; break }
-            Start-Sleep -Seconds 10
-          }
-          if (-not $done) { "PROBE TIMED OUT in session 2"; if (Test-Path probe-s2.txt) { Get-Content probe-s2.txt -Tail 60 } }
-          else { Get-Content probe-s2.txt -Tail 60 }
-          if ((Test-Path probe-s2.txt) -and (Select-String -Path probe-s2.txt -Pattern "PROBE_RESULT=OK" -Quiet)) { exit 0 } else { exit 1 }
-      - name: Run mock e2e inside interactive session (psexec -i 2)
-        run: |
-          $nodeDir = Split-Path (Get-Command node).Source
-          $batch = @(
-            '@echo off',
-            "set PATH=$nodeDir;C:\openblas\bin;%PATH%",
-            "set ELECTRON_ENABLE_LOGGING=1",
-            "set MINIAGENT_E2E_ELECTRON_ARGS=--disable-gpu --no-sandbox",
-            "cd /d D:\a\Mini-Agent\Mini-Agent",
-            "call npm run test:e2e:mock > e2e-run.txt 2>&1",
-            "echo EXIT=%ERRORLEVEL% > e2e-exit.txt"
-          ) -join "\r\n"
-          Set-Content -Path run-e2e-s2.cmd -Value $batch -Encoding ascii
-          & 'C:\pstools\PsExec64.exe' -accepteula -i 2 -d -w D:\a\Mini-Agent\Mini-Agent cmd /c run-e2e-s2.cmd
-          $deadline = (Get-Date).AddMinutes(40)
-          $done = $false
-          while ((Get-Date) -lt $deadline) {
-            if (Test-Path e2e-exit.txt) { $done = $true; break }
-            Start-Sleep -Seconds 15
-          }
-          if (-not $done) { "E2E TIMED OUT in session 2" }
-          if (Test-Path e2e-run.txt) { Get-Content e2e-run.txt -Tail 70 }
-          if (Test-Path e2e-exit.txt) { Get-Content e2e-exit.txt }
-          if ((Test-Path e2e-exit.txt) -and ((Get-Content e2e-exit.txt -Raw) -match "EXIT=0")) { exit 0 } else { exit 1 }
+          node e2e/fixtures/electron-launch-probe.cjs
+        env:
+          ELECTRON_ENABLE_LOGGING: '1'
+          MINIAGENT_E2E_ELECTRON_ARGS: '--disable-gpu --no-sandbox'
+      - name: Run mock e2e
+        run: npm run test:e2e:mock
+        env:
+          ELECTRON_ENABLE_LOGGING: '1'
+          MINIAGENT_E2E_ELECTRON_ARGS: '--disable-gpu --no-sandbox'
