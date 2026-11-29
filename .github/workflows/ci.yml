@@ -50,17 +50,8 @@ jobs:
           Expand-Archive pstools.zip -DestinationPath 'C:\pstools' -Force
           Get-ChildItem 'node_modules\electron\dist' -Recurse -File | Unblock-File
           $nodeDir = Split-Path (Get-Command node).Source
-          $batch = @(
-            '@echo off',
-            "set PATH=$nodeDir;C:\openblas\bin;%PATH%",
-            "set CMAKE_PREFIX_PATH=$env:CMAKE_PREFIX_PATH",
-            "set ELECTRON_ENABLE_LOGGING=1",
-            "set MINIAGENT_E2E_ELECTRON_ARGS=--disable-gpu --no-sandbox",
-            "cd /d D:\a\Mini-Agent\Mini-Agent",
-            "node e2e\fixtures\electron-launch-probe.cjs > probe-s2.txt 2>&1"
-          ) -join "\r\n"
-          Set-Content -Path probe-s2.cmd -Value $batch -Encoding ascii
-          & 'C:\pstools\PsExec64.exe' -accepteula -i 2 -d -w D:\a\Mini-Agent\Mini-Agent cmd /c probe-s2.cmd
+          $cmd = "set PATH=$nodeDir;C:\openblas\bin;%PATH%&& set CMAKE_PREFIX_PATH=$env:CMAKE_PREFIX_PATH&& set ELECTRON_ENABLE_LOGGING=1&& set MINIAGENT_E2E_ELECTRON_ARGS=--disable-gpu --no-sandbox&& node e2e/fixtures/electron-launch-probe.cjs > probe-s2.txt 2>&1"
+          & 'C:\pstools\PsExec64.exe' -accepteula -i 2 -d -w D:\a\Mini-Agent\Mini-Agent cmd /c $cmd
           $deadline = (Get-Date).AddMinutes(6)
           $done = $false
           while ((Get-Date) -lt $deadline) {
