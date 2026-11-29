@@ -15,12 +15,14 @@ const tracerPath = path.resolve('e2e/fixtures/req-tracer.cjs').replace(/\\/g, '/
 ;(async () => {
   const t0 = Date.now()
   const userData = path.join(os.tmpdir(), `miniagent-probe-${Date.now()}`)
+  const tracerLog = path.join(os.tmpdir(), `miniagent-probe-tracer-${Date.now()}.log`)
   console.log(`[S] spawn app with require tracer (${tracerPath}), userData=${userData}`)
   const child = spawn(electron, ['.', ...extraArgs], {
     cwd: process.cwd(),
     env: {
       ...process.env,
       MINIAGENT_USER_DATA: userData,
+      MINIAGENT_E2E_TRACER_LOG: tracerLog,
       ELECTRON_ENABLE_LOGGING: '1',
       NODE_OPTIONS: `--require "${tracerPath}"`
     },
@@ -67,6 +69,12 @@ const tracerPath = path.resolve('e2e/fixtures/req-tracer.cjs').replace(/\\/g, '/
   await new Promise((r) => setTimeout(r, 1500))
   const logPath = path.join(userData, 'logs', 'runtime.log')
   const runtimeLogReady = fs.existsSync(logPath)
+  if (fs.existsSync(tracerLog)) {
+    console.log('[post] require tracer tail:')
+    console.log(fs.readFileSync(tracerLog, 'utf8').split('\n').slice(-60).join('\n').slice(0, 6000))
+  } else {
+    console.log('[post] require tracer log NOT FOUND')
+  }
   if (runtimeLogReady) {
     console.log('[post] runtime.log tail:')
     console.log(fs.readFileSync(logPath, 'utf8').split('\n').slice(-40).join('\n').slice(0, 5000))
