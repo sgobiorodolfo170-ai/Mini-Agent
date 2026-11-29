@@ -118,7 +118,13 @@ describe('handle-based file I/O', () => {
         .toLowerCase()
     if (strip(a) === strip(b)) return true
     try {
-      return strip(fs.realpathSync.native(a)) === strip(fs.realpathSync.native(b))
+      // 目标可能尚不存在（创建型写入）：父目录双方都过 realpathSync.native 归一后比较，
+      // 免受 CI 上 \\?\ 前缀/大小写/短名形态差异影响
+      return (
+        strip(fs.realpathSync.native(path.dirname(a))) ===
+          strip(fs.realpathSync.native(path.dirname(b))) &&
+        path.basename(a).toLowerCase() === path.basename(b).toLowerCase()
+      )
     } catch {
       return false
     }
