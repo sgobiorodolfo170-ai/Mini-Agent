@@ -14,6 +14,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # faiss-node 预编译只覆盖 napi v6-v8，新 Node 请求 v127 会 404 回退源码编译；
+      # FAISS 源码编译需要 BLAS，runner 预装 vcpkg 装 OpenBLAS 供 CMake 查找（CMAKE_PREFIX_PATH），
+      # 编译产物运行期动态链接 openblas.dll，把 vcpkg bin 目录追加进 PATH 供测试进程加载
+      - name: Install OpenBLAS (for faiss-node source build)
+        run: vcpkg install openblas:x64-windows-release
+      - name: Expose OpenBLAS to CMake and PATH
+        run: |
+          Add-Content $env:GITHUB_ENV 'CMAKE_PREFIX_PATH=C:\vcpkg\installed\x64-windows-release'
+          Add-Content $env:GITHUB_PATH 'C:\vcpkg\installed\x64-windows-release\bin'
       - run: npm ci
       - run: npm run format
       - run: npm run lint
