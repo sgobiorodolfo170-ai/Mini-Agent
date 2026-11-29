@@ -60,7 +60,7 @@ jobs:
           $env:ELECTRON_ENABLE_LOGGING = '1'
           $env:MINIAGENT_E2E_ELECTRON_ARGS = '--disable-gpu --no-sandbox'
           $p = Start-Process node -ArgumentList 'e2e/fixtures/electron-launch-probe.cjs' -NoNewWindow -PassThru -RedirectStandardOutput probe-out.txt -RedirectStandardError probe-err.txt
-          if (-not $p.WaitForExit(60000)) {
+          if (-not $p.WaitForExit(360000)) {
             'PROBE HUNG 60s'
             Stop-Process -Id $p.Id -Force
             Start-Sleep -Seconds 2

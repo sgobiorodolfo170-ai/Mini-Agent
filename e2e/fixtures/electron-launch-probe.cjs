@@ -1,7 +1,8 @@
-// CI 诊断探针 v4：两段定位 Electron 在 runner 上的启动卡点。
-// 段 1：ELECTRON_RUN_AS_NODE 逐个计时 require 嫌疑模块（原生模块加载挂死？）
-// 段 2：应用裸启动 240s 流式观察输出（慢初始化 or 会话级挂死），结束后读 userData 运行日志。
-const { spawn } = require('child_process')
+// CI 诊断探针 v5：
+// 1) 打印会话信息（SESSIONNAME / qwinsta）——验证 runner 是否有无交互桌面（Chromium 在无桌面会话会初始化挂死）
+// 2) 应用裸启动 300s 流式观察：区分「慢初始化」与「会话级挂死」
+// 3) kill 后读取 userData 树与 logs/runtime.log 尾部
+const { spawn, execSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
@@ -12,70 +13,19 @@ const extraArgs = (process.env.MINIAGENT_E2E_ELECTRON_ARGS || '')
   .map((s) => s.trim())
   .filter(Boolean)
 
-function runChild(args, envExtra, waitMs, tag) {
-  return new Promise((resolve) => {
-    const t0 = Date.now()
-    const child = spawn(electron, args, {
-      cwd: process.cwd(),
-      env: { ...process.env, ...envExtra },
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    let done = false
-    child.stdout.on('data', (d) =>
-      d
-        .toString()
-        .split('\n')
-        .forEach(
-          (line) =>
-            line.trim() &&
-            console.log(`[${tag} out +${Date.now() - t0}ms]`, line.trim().slice(0, 220))
-        )
-    )
-    child.stderr.on('data', (d) =>
-      d
-        .toString()
-        .split('\n')
-        .forEach(
-          (line) =>
-            line.trim() &&
-            console.log(`[${tag} err +${Date.now() - t0}ms]`, line.trim().slice(0, 400))
-        )
-    )
-    child.on('exit', (code, signal) => {
-      done = true
-      console.log(`[${tag}] EXITED +${Date.now() - t0}ms code=${code} signal=${signal}`)
-      resolve()
-    })
-    setTimeout(() => {
-      if (!done) {
-        console.log(`[${tag}] STILL ALIVE after ${waitMs}ms — killing`)
-        child.kill('SIGKILL')
-        setTimeout(resolve, 1500)
-      }
-    }, waitMs)
-  })
+console.log('[env] SESSIONNAME =', process.env.SESSIONNAME)
+console.log('[env] USERPROFILE =', process.env.USERPROFILE)
+try {
+  console.log('[env] qwinsta:')
+  console.log(String(execSync('qwinsta', { encoding: 'utf8' })).slice(0, 800))
+} catch (e) {
+  console.log('[env] qwinsta failed:', String(e).slice(0, 160))
 }
-
-const userData = path.join(os.tmpdir(), `miniagent-probe-${Date.now()}`)
 
 ;(async () => {
-  // 段 1：RUN_AS_NODE 计时加载嫌疑模块
-  const stage1 = `
-const t0 = Date.now()
-const mods = ['node:sqlite', 'node-forge', 'faiss-node', 'onnxruntime-node']
-for (const m of mods) {
-  console.log('[req] ' + m + ' begin @' + (Date.now() - t0))
-  try { require(m); console.log('[req] ' + m + ' ok @' + (Date.now() - t0)) }
-  catch (e) { console.log('[req] ' + m + ' FAIL: ' + String(e && e.message).slice(0, 200)) }
-}
-console.log('[req] ALL DONE @' + (Date.now() - t0))
-`
-  console.log('[S1] ELECTRON_RUN_AS_NODE timed requires')
-  await runChild(['-e', stage1], { ELECTRON_RUN_AS_NODE: '1' }, 90000, 'S1')
-
-  // 段 2：应用裸启动 240s
-  console.log(`[S2] app boot watch 240s, userData=${userData}`)
   const t0 = Date.now()
+  const userData = path.join(os.tmpdir(), `miniagent-probe-${Date.now()}`)
+  console.log(`[S] spawn app, userData=${userData}`)
   const child = spawn(electron, ['.', ...extraArgs], {
     cwd: process.cwd(),
     env: {
@@ -91,7 +41,7 @@ console.log('[req] ALL DONE @' + (Date.now() - t0))
       .split('\n')
       .forEach(
         (line) =>
-          line.trim() && console.log(`[S2 out +${Date.now() - t0}ms]`, line.trim().slice(0, 240))
+          line.trim() && console.log(`[S out +${Date.now() - t0}ms]`, line.trim().slice(0, 240))
       )
   )
   child.stderr.on('data', (d) =>
@@ -100,22 +50,24 @@ console.log('[req] ALL DONE @' + (Date.now() - t0))
       .split('\n')
       .forEach(
         (line) =>
-          line.trim() && console.log(`[S2 err +${Date.now() - t0}ms]`, line.trim().slice(0, 400))
+          line.trim() && console.log(`[S err +${Date.now() - t0}ms]`, line.trim().slice(0, 400))
       )
   )
   child.on('exit', (code, signal) =>
-    console.log(`[S2] EXITED +${Date.now() - t0}ms code=${code} signal=${signal}`)
+    console.log(`[S] EXITED +${Date.now() - t0}ms code=${code} signal=${signal}`)
   )
-  let booted = false
   const timer = setInterval(() => {
-    const dirs = fs.existsSync(userData) ? fs.readdirSync(userData).join(',') : '(missing)'
+    let dirs = '(missing)'
+    try {
+      dirs = fs.readdirSync(userData).join(',') || '(empty)'
+    } catch {}
     console.log(
-      `[S2 ping +${Date.now() - t0}ms] alive=${child.exitCode === null} userData=[${dirs}]`
+      `[S ping +${Date.now() - t0}ms] alive=${child.exitCode === null} userData=[${dirs}]`
     )
   }, 30000)
-  await new Promise((r) => setTimeout(r, 240000))
+  await new Promise((r) => setTimeout(r, 300000))
   clearInterval(timer)
-  console.log(`[S2] ALIVE after 240s: ${child.exitCode === null}`)
+  console.log(`[S] ALIVE after 300s: ${child.exitCode === null}`)
   child.kill('SIGKILL')
   await new Promise((r) => setTimeout(r, 1500))
 
