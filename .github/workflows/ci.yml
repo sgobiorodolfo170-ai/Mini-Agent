@@ -40,33 +40,26 @@ jobs:
       - run: npm run format
       - run: npm run lint
       - run: npm run test:coverage
-      # runner 上 Electron 启动曾全部 60s hook 超时：先 Unblock 并探测 electron 可执行性，
-      # 再以 --disable-gpu --no-sandbox 启动（GPU 初始化/沙箱策略是常见卡死点），并透传应用控制台日志
-      - name: Probe and unblock electron
+      # runner 上 Electron 在无交互桌面的上下文里 Chromium 初始化挂死（userData 永不创建、
+      # 全部 60s hook 超时）：改用 PsExec 把 e2e 投到活跃控制台会话（session 2）里运行。
+      # 本步骤先在会话 2 里验证启动路径（裸启动 + playwright 管道），失败快速失败
+      - name: Probe electron launch inside interactive session (psexec -i 2)
         run: |
-          $electron = 'node_modules\electron\dist\electron.exe'
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri "https://download.sysinternals.com/files/PSTools.zip" -OutFile pstools.zip
+          Expand-Archive pstools.zip -DestinationPath 'C:\pstools' -Force
           Get-ChildItem 'node_modules\electron\dist' -Recurse -File | Unblock-File
-          $p = Start-Process -FilePath $electron -ArgumentList '--version' -NoNewWindow -PassThru -RedirectStandardOutput electron-version.txt
-          if (-not $p.WaitForExit(15000)) {
-            'electron --version HUNG (15s)'
-            Stop-Process -Id $p.Id -Force
-          } else {
-            'electron --version OK'
-            Get-Content electron-version.txt
+          $cmd = "set ELECTRON_ENABLE_LOGGING=1&& set MINIAGENT_E2E_ELECTRON_ARGS=--disable-gpu --no-sandbox&& node e2e\fixtures\electron-launch-probe.cjs > probe-s2.txt 2>&1"
+          & 'C:\pstools\PsExec64.exe' -accepteula -i 2 -d -w D:\a\Mini-Agent\Mini-Agent cmd /c $cmd
+          $deadline = (Get-Date).AddMinutes(9)
+          $done = $false
+          while ((Get-Date) -lt $deadline) {
+            if ((Test-Path probe-s2.txt) -and ((Get-Content probe-s2.txt -Raw) -match "PROBE_RESULT")) { $done = $true; break }
+            Start-Sleep -Seconds 10
           }
-      # playwright 超时错误自带应用 stderr 捕获：探针失败则快速失败并发布日志，不烧满 45 分钟 e2e
-      - name: Probe electron launch via playwright
-        run: |
-          $env:ELECTRON_ENABLE_LOGGING = '1'
-          $env:MINIAGENT_E2E_ELECTRON_ARGS = '--disable-gpu --no-sandbox'
-          $p = Start-Process node -ArgumentList 'e2e/fixtures/electron-launch-probe.cjs' -NoNewWindow -PassThru -RedirectStandardOutput probe-out.txt -RedirectStandardError probe-err.txt
-          if (-not $p.WaitForExit(360000)) {
-            'PROBE HUNG 60s'
-            Stop-Process -Id $p.Id -Force
-            Start-Sleep -Seconds 2
-          }
-          Get-Content probe-out.txt, probe-err.txt -ErrorAction SilentlyContinue | Select-Object -Last 80
-          if (Select-String -Path probe-out.txt -Pattern "PROBE_RESULT=OK" -Quiet) { exit 0 } else { exit 1 }
+          if (-not $done) { "PROBE TIMED OUT in session 2"; if (Test-Path probe-s2.txt) { Get-Content probe-s2.txt -Tail 60 } }
+          else { Get-Content probe-s2.txt -Tail 60 }
+          if ((Test-Path probe-s2.txt) -and (Select-String -Path probe-s2.txt -Pattern "PROBE_RESULT=OK" -Quiet)) { exit 0 } else { exit 1 }
       - run: npm run test:e2e:mock
         env:
           ELECTRON_ENABLE_LOGGING: '1'

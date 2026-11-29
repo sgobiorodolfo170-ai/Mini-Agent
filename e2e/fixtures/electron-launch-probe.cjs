@@ -1,8 +1,7 @@
-// CI 诊断探针 v5：
-// 1) 打印会话信息（SESSIONNAME / qwinsta）——验证 runner 是否有无交互桌面（Chromium 在无桌面会话会初始化挂死）
-// 2) 应用裸启动 300s 流式观察：区分「慢初始化」与「会话级挂死」
-// 3) kill 后读取 userData 树与 logs/runtime.log 尾部
-const { spawn, execSync } = require('child_process')
+// CI 诊断探针 v6：在交互会话（PsExec -i 2）里验证应用可启动。
+// 阶段 A：裸启动 60s，检查 userData 是否被创建（=框架初始化完成）
+// 阶段 B：playwright _electron.launch 25s，验证调试管道可连接
+const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
@@ -13,85 +12,77 @@ const extraArgs = (process.env.MINIAGENT_E2E_ELECTRON_ARGS || '')
   .map((s) => s.trim())
   .filter(Boolean)
 
-console.log('[env] SESSIONNAME =', process.env.SESSIONNAME)
-console.log('[env] USERPROFILE =', process.env.USERPROFILE)
-try {
-  console.log('[env] qwinsta:')
-  console.log(String(execSync('qwinsta', { encoding: 'utf8' })).slice(0, 800))
-} catch (e) {
-  console.log('[env] qwinsta failed:', String(e).slice(0, 160))
-}
-
-;(async () => {
+async function phaseA() {
   const t0 = Date.now()
-  const userData = path.join(os.tmpdir(), `miniagent-probe-${Date.now()}`)
-  console.log(`[S] spawn app, userData=${userData}`)
+  const userData = path.join(os.tmpdir(), `miniagent-probeA-${Date.now()}`)
+  console.log(`[A] spawn app, userData=${userData}`)
   const child = spawn(electron, ['.', ...extraArgs], {
     cwd: process.cwd(),
-    env: {
-      ...process.env,
-      MINIAGENT_USER_DATA: userData,
-      ELECTRON_ENABLE_LOGGING: '1'
-    },
+    env: { ...process.env, MINIAGENT_USER_DATA: userData, ELECTRON_ENABLE_LOGGING: '1' },
     stdio: ['ignore', 'pipe', 'pipe']
   })
   child.stdout.on('data', (d) =>
-    d
-      .toString()
-      .split('\n')
-      .forEach(
-        (line) =>
-          line.trim() && console.log(`[S out +${Date.now() - t0}ms]`, line.trim().slice(0, 240))
-      )
+    console.log(`[A out +${Date.now() - t0}ms]`, d.toString().trim().slice(0, 200))
   )
   child.stderr.on('data', (d) =>
-    d
-      .toString()
-      .split('\n')
-      .forEach(
-        (line) =>
-          line.trim() && console.log(`[S err +${Date.now() - t0}ms]`, line.trim().slice(0, 400))
-      )
+    console.log(`[A err +${Date.now() - t0}ms]`, d.toString().trim().slice(0, 300))
   )
-  child.on('exit', (code, signal) =>
-    console.log(`[S] EXITED +${Date.now() - t0}ms code=${code} signal=${signal}`)
-  )
-  const timer = setInterval(() => {
-    let dirs = '(missing)'
-    try {
-      dirs = fs.readdirSync(userData).join(',') || '(empty)'
-    } catch {}
-    console.log(
-      `[S ping +${Date.now() - t0}ms] alive=${child.exitCode === null} userData=[${dirs}]`
-    )
-  }, 30000)
-  await new Promise((r) => setTimeout(r, 300000))
-  clearInterval(timer)
-  console.log(`[S] ALIVE after 300s: ${child.exitCode === null}`)
-  child.kill('SIGKILL')
-  await new Promise((r) => setTimeout(r, 1500))
-
-  const walk = (dir, depth = 0) => {
-    if (depth > 4) return
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, e.name)
-      if (e.isDirectory()) walk(full, depth + 1)
-      else console.log(`[file] ${path.relative(userData, full)} (${e.size}B)`)
+  const deadline = Date.now() + 60000
+  let created = false
+  while (Date.now() < deadline) {
+    if (fs.existsSync(userData)) {
+      try {
+        if (fs.readdirSync(userData).length > 0) {
+          created = true
+          console.log(`[A] userData created +${Date.now() - t0}ms (framework init done)`)
+          break
+        }
+      } catch {}
     }
+    await new Promise((r) => setTimeout(r, 500))
   }
+  const alive = child.exitCode === null
+  console.log(`[A] result: created=${created} alive=${alive}`)
+  child.kill('SIGKILL')
+  return created
+}
+
+async function phaseB() {
+  const { _electron } = require('playwright-core')
+  const t0 = Date.now()
   try {
-    console.log('[post] userData tree:')
-    walk(userData)
+    const app = await _electron.launch({
+      args: ['.', ...extraArgs],
+      cwd: process.cwd(),
+      timeout: 25000,
+      env: {
+        ...process.env,
+        MINIAGENT_USER_DATA: path.join(os.tmpdir(), `miniagent-probeB-${Date.now()}`),
+        ELECTRON_ENABLE_LOGGING: '1'
+      },
+      logger: {
+        isEnabled: () => true,
+        log: (name, severity, message) =>
+          console.log(
+            `[B ${Date.now() - t0}ms] ${name} ${severity}: ${String(message).slice(0, 160)}`
+          )
+      }
+    })
+    console.log(`[B] LAUNCH OK in ${Date.now() - t0}ms, windows=${app.windows().length}`)
+    await app.close()
+    return true
   } catch (e) {
-    console.log('[post] walk failed:', String(e).slice(0, 160))
+    console.log(
+      `[B] LAUNCH FAILED after ${Date.now() - t0}ms: ${String((e && e.message) || e).slice(0, 400)}`
+    )
+    return false
   }
-  const logPath = path.join(userData, 'logs', 'runtime.log')
-  if (fs.existsSync(logPath)) {
-    console.log('[post] runtime.log tail:')
-    console.log(fs.readFileSync(logPath, 'utf8').split('\n').slice(-40).join('\n').slice(0, 6000))
-  } else {
-    console.log('[post] runtime.log NOT FOUND at', logPath)
-  }
-  console.log('PROBE_RESULT=DIAGNOSTIC_DONE')
-  process.exit(0)
+}
+
+;(async () => {
+  const a = await phaseA()
+  const b = a ? await phaseB() : false
+  console.log(`PHASE_A=${a ? 'OK' : 'HUNG'} PHASE_B=${b ? 'OK' : 'FAILED'}`)
+  console.log(`PROBE_RESULT=${a && b ? 'OK' : 'FAILED'}`)
+  process.exit(a && b ? 0 : 1)
 })()
