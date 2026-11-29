@@ -28,6 +28,12 @@ jobs:
           $prefix = $lib.Directory.Parent.FullName
           Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$prefix"
           Add-Content $env:GITHUB_PATH (Join-Path $prefix 'bin')
+      - name: Prepare git config and symlink privilege for tests
+        run: |
+          git config --global core.autocrlf false
+          git config --global user.name 'CI Runner'
+          git config --global user.email 'ci@miniagent.local'
+          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f
       - run: npm ci
       - run: npm run format
       - run: npm run lint

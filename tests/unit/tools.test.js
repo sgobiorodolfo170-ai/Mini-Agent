@@ -171,9 +171,23 @@ describe('file tools honor the authorized-directory guard', () => {
     fs.writeFileSync(inside, 'inside')
     const originalReaddir = fs.readdirSync
     let swapped = false
+    // 与 guard.test.js 同理：按真实路径身份比较，兼容 CI 上 \\?\ 前缀/短名形态的 TEMP 路径
+    const sameRealPath = (a, b) => {
+      const strip = (x) =>
+        path
+          .resolve(x)
+          .replace(/^\\\\\?\\/, '')
+          .toLowerCase()
+      if (strip(a) === strip(b)) return true
+      try {
+        return strip(fs.realpathSync.native(a)) === strip(fs.realpathSync.native(b))
+      } catch {
+        return false
+      }
+    }
     const spy = vi.spyOn(fs, 'readdirSync').mockImplementation((p, ...args) => {
       const entries = originalReaddir(p, ...args)
-      if (!swapped && path.resolve(p) === path.resolve(dir)) {
+      if (!swapped && sameRealPath(p, dir)) {
         swapped = true
         fs.rmSync(inside)
         fs.symlinkSync(outside, inside)

@@ -108,11 +108,27 @@ describe('isPathInside / isPathAllowed', () => {
 })
 
 describe('handle-based file I/O', () => {
+  // guard 内部用的是 realpathSync.native 归一后的路径；CI runner 的 TEMP 会带 \\?\ 前缀/短名形态，
+  // 字符串比较永远对不上，mock 就不会触发换链。按真实路径身份（realpath）比较，跨环境稳定。
+  function sameRealPath(a, b) {
+    const strip = (x) =>
+      path
+        .resolve(x)
+        .replace(/^\\\\\?\\/, '')
+        .toLowerCase()
+    if (strip(a) === strip(b)) return true
+    try {
+      return strip(fs.realpathSync.native(a)) === strip(fs.realpathSync.native(b))
+    } catch {
+      return false
+    }
+  }
+
   function swapBeforeOpen(target, replacement) {
     const originalOpen = fs.openSync
     let swapped = false
     vi.spyOn(fs, 'openSync').mockImplementation((p, ...args) => {
-      if (!swapped && path.resolve(p) === path.resolve(target)) {
+      if (!swapped && sameRealPath(p, target)) {
         swapped = true
         fs.rmSync(target, { recursive: true, force: true })
         fs.symlinkSync(
@@ -174,7 +190,7 @@ describe('handle-based file I/O', () => {
     const originalOpen = fs.openSync
     let swapped = false
     vi.spyOn(fs, 'openSync').mockImplementation((candidate, ...args) => {
-      if (!swapped && path.resolve(candidate) === path.resolve(p)) {
+      if (!swapped && sameRealPath(candidate, p)) {
         swapped = true
         fs.renameSync(parent, path.join(root, 'sub-original'))
         fs.symlinkSync(outside, parent, process.platform === 'win32' ? 'junction' : 'dir')
@@ -193,7 +209,7 @@ describe('handle-based file I/O', () => {
     const originalOpen = fs.openSync
     let swapped = false
     vi.spyOn(fs, 'openSync').mockImplementation((candidate, ...args) => {
-      if (!swapped && path.resolve(candidate) === path.resolve(p)) {
+      if (!swapped && sameRealPath(candidate, p)) {
         swapped = true
         fs.symlinkSync(secret, p)
       }
