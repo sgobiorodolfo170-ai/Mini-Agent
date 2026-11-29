@@ -39,13 +39,17 @@ jobs:
           git config --global user.name 'CI Runner'
           git config --global user.email 'ci@miniagent.local'
           reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f
+      - name: Set display resolution for GUI E2E
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-DisplayResolution
       - run: npm ci
       - run: npm run format
       - run: npm run lint
       - run: npm run test:coverage
       - run: npm run build
       - name: Build UIA helper
-        run: dotnet publish native/computer-uia/ComputerUia.csproj -c Release -r win-x64 --self-contained true -o native/computer-uia/bin/Release/net10.0-windows/win-x64/publish
+        run: dotnet publish native/computer-uia/ComputerUia.csproj -c Release -r win-x64 --self-contained false -o native/computer-uia/bin/Release/net10.0-windows/win-x64/publish
       # Electron/Chromium 在 Server 2025 镜像上初始化挂起；固定 Windows 2022，
       # 并在交互会话中验证启动与执行 mock E2E，确保窗口 resize 事件稳定触发。
       - name: Probe electron launch
