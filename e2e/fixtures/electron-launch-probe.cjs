@@ -10,7 +10,7 @@ const extraArgs = (process.env.MINIAGENT_E2E_ELECTRON_ARGS || '')
   .split(' ')
   .map((s) => s.trim())
   .filter(Boolean)
-const tracerPath = path.resolve('e2e/fixtures/req-tracer.cjs')
+const tracerPath = path.resolve('e2e/fixtures/req-tracer.cjs').replace(/\\/g, '/')
 
 ;(async () => {
   const t0 = Date.now()
