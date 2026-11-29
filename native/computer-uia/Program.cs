@@ -292,9 +292,31 @@ internal static class Program
                 throw new UiaException("pattern_not_supported", "The element does not support ValuePattern.");
             }
 
-            valuePattern.SetValue(value!);
+            if (valuePattern.Current.IsReadOnly)
+            {
+                // Server Core/Notepad builds can expose a read-only ValuePattern even though the
+                // control accepts keyboard input. Preserve set_value semantics with a safe fallback.
+                element.SetFocus();
+                Application.DoEvents();
+                SendKeys.SendWait("^a");
+                SendKeys.SendWait(EscapeSendKeys(value!));
+                SendKeys.Flush();
+                Application.DoEvents();
+            }
+            else
+            {
+                valuePattern.SetValue(value!);
+            }
+
             WriteSuccess();
             return false;
+        }
+
+        private static string EscapeSendKeys(string value)
+        {
+            const string special = "+^%~(){}[]";
+            return string.Concat(value.Select(character =>
+                special.IndexOf(character) >= 0 ? "{" + character + "}" : character.ToString()));
         }
 
         private bool Key(JsonElement request)
