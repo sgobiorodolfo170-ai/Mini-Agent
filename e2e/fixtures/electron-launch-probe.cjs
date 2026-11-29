@@ -23,7 +23,9 @@ const os = require('os')
       logger: {
         isEnabled: () => true,
         log: (name, severity, message) =>
-          console.log(`[pw ${Date.now() - t0}ms] ${name} ${severity}: ${String(message).slice(0, 240)}`)
+          console.log(
+            `[pw ${Date.now() - t0}ms] ${name} ${severity}: ${String(message).slice(0, 240)}`
+          )
       }
     })
     console.log(`LAUNCH OK in ${Date.now() - t0}ms, windows=${app.windows().length}`)
