@@ -40,6 +40,7 @@ jobs:
       - run: npm run format
       - run: npm run lint
       - run: npm run test:coverage
+      - run: npm run build
       # Electron/Chromium 在 Server 2025 镜像上初始化挂起；固定 Windows 2022 后直接运行，
       # 先裸启动并确认运行日志落盘，再执行 mock E2E。
       - name: Probe electron launch
