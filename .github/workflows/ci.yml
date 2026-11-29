@@ -54,6 +54,19 @@ jobs:
             'electron --version OK'
             Get-Content electron-version.txt
           }
+      # playwright 超时错误自带应用 stderr 捕获：探针失败则快速失败并发布日志，不烧满 45 分钟 e2e
+      - name: Probe electron launch via playwright
+        run: |
+          $env:ELECTRON_ENABLE_LOGGING = '1'
+          $env:MINIAGENT_E2E_ELECTRON_ARGS = '--disable-gpu --no-sandbox'
+          $p = Start-Process node -ArgumentList 'e2e/fixtures/electron-launch-probe.cjs' -NoNewWindow -PassThru -RedirectStandardOutput probe-out.txt -RedirectStandardError probe-err.txt
+          if (-not $p.WaitForExit(60000)) {
+            'PROBE HUNG 60s'
+            Stop-Process -Id $p.Id -Force
+            Start-Sleep -Seconds 2
+          }
+          Get-Content probe-out.txt, probe-err.txt -ErrorAction SilentlyContinue | Select-Object -Last 80
+          if (Select-String -Path probe-out.txt -Pattern "PROBE_RESULT=OK" -Quiet) { exit 0 } else { exit 1 }
       - run: npm run test:e2e:mock
         env:
           ELECTRON_ENABLE_LOGGING: '1'
