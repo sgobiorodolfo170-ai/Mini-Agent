@@ -14,14 +14,19 @@ export async function launchApp({
   const mock = providedMock || (await createMockServer())
   const executablePath = process.env.MINIAGENT_E2E_EXECUTABLE
   const packaged = process.env.MINIAGENT_E2E_PACKAGED === '1'
+  // CI runner 上 Electron 可能因 GPU 初始化/沙箱策略卡死，允许外部注入启动参数（本地不设置则无影响）
+  const extraArgs = (process.env.MINIAGENT_E2E_ELECTRON_ARGS || '')
+    .split(' ')
+    .map((s) => s.trim())
+    .filter(Boolean)
   const electronApp = await _electron.launch({
     executablePath,
-    args: packaged ? [] : ['.'],
+    args: [...(packaged ? [] : ['.']), ...extraArgs],
     cwd: process.cwd(),
     env: {
       ...process.env,
       MINIAGENT_USER_DATA: userData,
-      ELECTRON_ENABLE_LOGGING: '',
+      ELECTRON_ENABLE_LOGGING: process.env.ELECTRON_ENABLE_LOGGING || '',
       ...env
     }
   })
