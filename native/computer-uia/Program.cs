@@ -296,7 +296,17 @@ internal static class Program
             {
                 // Server Core/Notepad builds can expose a read-only ValuePattern even though the
                 // control accepts keyboard input. Preserve set_value semantics with a safe fallback.
-                element.SetFocus();
+                FocusWindowForKeyboardInput(element);
+                try
+                {
+                    element.SetFocus();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Some Notepad builds expose a non-focusable document element; the already
+                    // focused editor in the activated window can still receive SendKeys input.
+                }
+
                 Application.DoEvents();
                 SendKeys.SendWait("^a");
                 SendKeys.SendWait(EscapeSendKeys(value!));
@@ -317,6 +327,39 @@ internal static class Program
             const string special = "+^%~(){}[]";
             return string.Concat(value.Select(character =>
                 special.IndexOf(character) >= 0 ? "{" + character + "}" : character.ToString()));
+        }
+
+        private static void FocusWindowForKeyboardInput(AutomationElement element)
+        {
+            TreeWalker walker = TreeWalker.ControlViewWalker;
+            AutomationElement window = element;
+            AutomationElement? parent = walker.GetParent(window);
+            while (parent is not null && parent.Current.ControlType != ControlType.Window)
+            {
+                window = parent;
+                parent = walker.GetParent(window);
+            }
+
+            if (parent is not null)
+            {
+                window = parent;
+            }
+
+            IntPtr handle = window.Current.NativeWindowHandle;
+            if (handle != IntPtr.Zero)
+            {
+                ShowWindow(handle, 9);
+                SetForegroundWindow(handle);
+                Application.DoEvents();
+            }
+
+            IntPtr foreground = GetForegroundWindow();
+            if (foreground == IntPtr.Zero ||
+                GetWindowThreadProcessId(foreground, out int foregroundProcessId) == 0 ||
+                foregroundProcessId != window.Current.ProcessId)
+            {
+                throw new UiaException("foreground_mismatch", "The target window could not be activated.");
+            }
         }
 
         private bool Key(JsonElement request)
@@ -920,6 +963,14 @@ internal static class Program
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         private readonly record struct WindowKey(IntPtr Handle, int ProcessId);
 
