@@ -47,7 +47,9 @@ function mockModel(handler) {
 
 beforeEach(() => {
   originalElectron = require.cache[electronPath].exports
-  require.cache[electronPath].exports = { app: { getPath: () => tmpdir(), getAppPath: () => tmpdir() } }
+  require.cache[electronPath].exports = {
+    app: { getPath: () => tmpdir(), getAppPath: () => tmpdir() }
+  }
   db = dbm.open(':memory:')
   // 独立会话授权目录 = 内置公共目录（stub 的 getAppPath 指向系统临时目录 → tmpdir/workspace）
   workDir = path.join(tmpdir(), 'workspace')

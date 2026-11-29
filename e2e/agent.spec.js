@@ -128,7 +128,10 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     await win.getByTestId('nav-agent').click()
     await win.getByTestId('agent-run').click()
     await win.getByText('确认方式：desktop').first().waitFor({ timeout: 15000 })
-    await win.getByText(/命令沙箱（失败安全/).first().waitFor({ timeout: 15000 })
+    await win
+      .getByText(/命令沙箱（失败安全/)
+      .first()
+      .waitFor({ timeout: 15000 })
 
     expect(unexpectedErrors(consoleErrors)).toEqual([])
     fs.rmSync(mock.state.agentFile, { force: true })
@@ -219,7 +222,13 @@ function ensureStubHelper() {
   const out = path.join(os.tmpdir(), `miniagent-e2e-stub-helper-${process.pid}.exe`)
   execFileSync(
     csc,
-    ['/nologo', '/target:exe', '/platform:anycpu', `/out:${out}`, path.join(process.cwd(), 'e2e', 'fixtures', 'sandbox-stub-helper.cs')],
+    [
+      '/nologo',
+      '/target:exe',
+      '/platform:anycpu',
+      `/out:${out}`,
+      path.join(process.cwd(), 'e2e', 'fixtures', 'sandbox-stub-helper.cs')
+    ],
     { stdio: 'pipe' }
   )
   stubHelperExe = out

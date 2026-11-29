@@ -608,11 +608,10 @@ class RemoteControlManager {
     const rule = 'Mini Agent Remote Control'
     // 幂等：先删同名旧规则（无规则时报错，忽略），再新增。
     try {
-      execFileSync(
-        'netsh',
-        ['advfirewall', 'firewall', 'delete', 'rule', `name=${rule}`],
-        { timeout: 8000, windowsHide: true }
-      )
+      execFileSync('netsh', ['advfirewall', 'firewall', 'delete', 'rule', `name=${rule}`], {
+        timeout: 8000,
+        windowsHide: true
+      })
     } catch {
       /* 无旧规则时忽略 */
     }

@@ -528,7 +528,10 @@ async function toggleSandboxNet() {
   try {
     await window.api.settings.set('agentCommandSandboxNet', value ? 'on' : 'off')
     sandboxNetEnabled.value = value
-    ui.toast(value ? '沙箱内联网已启用：联网类命令路由到联网沙箱账号（端口级放行）' : '沙箱内联网已停用', 'success')
+    ui.toast(
+      value ? '沙箱内联网已启用：联网类命令路由到联网沙箱账号（端口级放行）' : '沙箱内联网已停用',
+      'success'
+    )
   } catch (error) {
     ui.toast('沙箱内联网设置失败：' + String((error && error.message) || error), 'error')
   }
@@ -1400,7 +1403,8 @@ async function openLogFolder() {
                 <div class="border-t border-line-subtle pt-3">
                   <span class="field-label">内置公共目录（独立会话）</span>
                   <p class="field-help mt-1">
-                    独立会话（非项目内新建）自动落入应用内置公共目录：安装目录内 workspace，随应用自动创建，无需配置；与项目目录受同一套四级权限约束。
+                    独立会话（非项目内新建）自动落入应用内置公共目录：安装目录内
+                    workspace，随应用自动创建，无需配置；与项目目录受同一套四级权限约束。
                   </p>
                 </div>
               </div>
@@ -1419,8 +1423,11 @@ async function openLogFolder() {
                   <div>
                     <span class="field-label">命令沙箱（Windows 专用账号）</span>
                     <p class="field-help mt-1">
-                      默认关闭。启用时创建本地低权限账号 MiniAgentSandbox，并按账号添加防火墙规则阻断联网（需管理员确认一次，停用不卸载账号）；
-                      启用后 run_command 在授权目录内以沙箱账号执行：目录外写入被拒、联网被阻断、.git 保持只读。沙箱不可用时按失败安全回退为逐次确认，绝不静默放行。
+                      默认关闭。启用时创建本地低权限账号
+                      MiniAgentSandbox，并按账号添加防火墙规则阻断联网（需管理员确认一次，停用不卸载账号）；
+                      启用后 run_command
+                      在授权目录内以沙箱账号执行：目录外写入被拒、联网被阻断、.git
+                      保持只读。沙箱不可用时按失败安全回退为逐次确认，绝不静默放行。
                     </p>
                   </div>
                   <button
@@ -1430,15 +1437,30 @@ async function openLogFolder() {
                     :disabled="sandboxBusy"
                     @click="toggleSandbox"
                   >
-                    {{ sandboxBusy ? '处理中…' : sandboxEnabled ? '已启用' : sandboxInstalled ? '启用' : '启用（需管理员）' }}
+                    {{
+                      sandboxBusy
+                        ? '处理中…'
+                        : sandboxEnabled
+                          ? '已启用'
+                          : sandboxInstalled
+                            ? '启用'
+                            : '启用（需管理员）'
+                    }}
                   </button>
                 </div>
-                <p v-if="sandboxHint" class="field-help mt-2" data-testid="sandbox-hint">{{ sandboxHint }}</p>
-                <div class="flex items-center justify-between gap-3 mt-3 pt-3 border-t border-subtle">
+                <p v-if="sandboxHint" class="field-help mt-2" data-testid="sandbox-hint">
+                  {{ sandboxHint }}
+                </p>
+                <div
+                  class="flex items-center justify-between gap-3 mt-3 pt-3 border-t border-subtle"
+                >
                   <div>
                     <span class="field-label">沙箱内联网（端口级，实验）</span>
                     <p class="field-help mt-1">
-                      启用后联网类命令路由到联网沙箱账号 MiniAgentSandboxNet：出站仅放行 HTTP/HTTPS（80/443）与 DNS（53）端口，入站全禁；其余命令仍走断网账号。注意这是端口级边界而非域名白名单——任意域名的 443 端口都可达。
+                      启用后联网类命令路由到联网沙箱账号 MiniAgentSandboxNet：出站仅放行
+                      HTTP/HTTPS（80/443）与
+                      DNS（53）端口，入站全禁；其余命令仍走断网账号。注意这是端口级边界而非域名白名单——任意域名的
+                      443 端口都可达。
                     </p>
                   </div>
                   <button
@@ -1465,7 +1487,8 @@ async function openLogFolder() {
                   />
                 </label>
                 <p class="field-help mt-1">
-                  项目会话使用会话页「项目」中添加的目录；独立会话使用内置公共目录（安装目录内 workspace）。
+                  项目会话使用会话页「项目」中添加的目录；独立会话使用内置公共目录（安装目录内
+                  workspace）。
                 </p>
               </div>
               <div class="max-w-2xl rounded-lg border border-line-subtle bg-panel p-3">
@@ -1681,7 +1704,8 @@ async function openLogFolder() {
                 <option value="high">高（不限制，使用全部核心）</option>
               </select>
               <p class="field-help mt-1">
-                控制知识库向量模型（onnxruntime）推理线程数，避免索引/检索时占满 CPU 导致窗口卡顿；默认最低档。调整后下一次嵌入批次生效。
+                控制知识库向量模型（onnxruntime）推理线程数，避免索引/检索时占满 CPU
+                导致窗口卡顿；默认最低档。调整后下一次嵌入批次生效。
               </p>
             </div>
             <div class="text-xs text-ink-muted">

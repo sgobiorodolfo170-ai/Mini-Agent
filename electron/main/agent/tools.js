@@ -158,7 +158,12 @@ function defineTools(ctx) {
         const sandboxOn = ctx.commandSandbox === 'on'
         const routeAccount = ctx.commandRoute === 'net' ? 'net' : 'offline'
         const r = sandboxOn
-          ? await sandboxExecutor.run({ command, cwd: ctx.workingDir, timeoutMs: 60000, account: routeAccount })
+          ? await sandboxExecutor.run({
+              command,
+              cwd: ctx.workingDir,
+              timeoutMs: 60000,
+              account: routeAccount
+            })
           : await runPowerShell(command, ctx.workingDir, 60000, { env: sanitizeChildEnv() })
         // 阶段 2 审计：run_command 是否真实在沙箱内执行（fail closed 结果 sandboxed=false）
         ctx.lastCommandSandboxed = sandboxOn ? r.sandboxed === true : false

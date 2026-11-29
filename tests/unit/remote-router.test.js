@@ -155,11 +155,7 @@ describe('RemoteCommandRouter', () => {
         'autonomous',
         'full'
       ]) {
-        await router.execute(
-          authCtx,
-          cmd('agent.run.start', { goal: 'test', permission }),
-          'tls'
-        )
+        await router.execute(authCtx, cmd('agent.run.start', { goal: 'test', permission }), 'tls')
       }
       expect(spy.mock.calls.map((call) => call[0].permission)).toEqual([
         'confirm',

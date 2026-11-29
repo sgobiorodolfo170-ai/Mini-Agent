@@ -1048,7 +1048,19 @@ function listChildRuns(db, parentRunId) {
 
 function logToolCall(
   db,
-  { runId, step, tool, args, riskLevel, confirmedBy, result, error, durationMs, callId = null, sandbox = 0 }
+  {
+    runId,
+    step,
+    tool,
+    args,
+    riskLevel,
+    confirmedBy,
+    result,
+    error,
+    durationMs,
+    callId = null,
+    sandbox = 0
+  }
 ) {
   db.prepare(
     `INSERT INTO agent_tool_calls(run_id, step, tool, args, risk_level, confirmed_by, call_id,

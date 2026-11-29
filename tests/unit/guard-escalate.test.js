@@ -32,9 +32,12 @@ describe('escalateRisk', () => {
     }
     // 写授权目录外（带目录上下文的完整调用形态）
     expect(
-      escalateRisk('run_command', { command: 'Set-Content C:\\Windows\\temp\\x.txt v' }, 'side_effect', [
-        'D:\\proj'
-      ])
+      escalateRisk(
+        'run_command',
+        { command: 'Set-Content C:\\Windows\\temp\\x.txt v' },
+        'side_effect',
+        ['D:\\proj']
+      )
     ).toBe('destructive')
     // 无目录上下文时只跳过目录外判定，联网/提权/编码不受影响
     expect(

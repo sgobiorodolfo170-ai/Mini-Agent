@@ -45,8 +45,17 @@ describe('parseHelperLine（helper stdout 协议）', () => {
       timedOut: false,
       output: 'hello 沙箱'
     })
-    expect(parseHelperLine(`OK 5 1 ${b64}`)).toMatchObject({ ok: true, exitCode: 5, timedOut: true })
-    expect(parseHelperLine(`OK 5 1 `)).toMatchObject({ ok: true, exitCode: 5, timedOut: true, output: '' })
+    expect(parseHelperLine(`OK 5 1 ${b64}`)).toMatchObject({
+      ok: true,
+      exitCode: 5,
+      timedOut: true
+    })
+    expect(parseHelperLine(`OK 5 1 `)).toMatchObject({
+      ok: true,
+      exitCode: 5,
+      timedOut: true,
+      output: ''
+    })
   })
   it('取最后一行非空输出（容忍杂散行）', () => {
     expect(parseHelperLine('loading...\r\nOK 0 0 dGVzdA==')).toMatchObject({ exitCode: 0 })
@@ -102,7 +111,9 @@ describe('ensureDirAcl（授权目录运行时 ACL）', () => {
     const firstRunCalls = spy.mock.calls.length
     // 同一路径删除重建：创建时间变化 → 缓存过期 → 重新授权（否则新目录拿不到 grant/deny）
     const real = fs.statSync(dir)
-    const statSpy = vi.spyOn(fs, 'statSync').mockReturnValue({ ...real, birthtimeMs: real.birthtimeMs + 1 })
+    const statSpy = vi
+      .spyOn(fs, 'statSync')
+      .mockReturnValue({ ...real, birthtimeMs: real.birthtimeMs + 1 })
     expect(ensureDirAcl(dir)).toBe(true)
     expect(spy.mock.calls.length).toBeGreaterThan(firstRunCalls)
     // 新创建时间已入缓存：再次调用不再重复 icacls（双账号授权每次 +2）
@@ -117,7 +128,11 @@ describe('ensureDirAcl（授权目录运行时 ACL）', () => {
     const spy = vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
     expect(ensureDirAcl(dir)).toBe(true)
     expect(spy.mock.calls[2][1]).toEqual([gitFile, '/deny', 'MiniAgentSandbox:(WD,AD,WEA,WA,DE)'])
-    expect(spy.mock.calls[3][1]).toEqual([gitFile, '/deny', 'MiniAgentSandboxNet:(WD,AD,WEA,WA,DE)'])
+    expect(spy.mock.calls[3][1]).toEqual([
+      gitFile,
+      '/deny',
+      'MiniAgentSandboxNet:(WD,AD,WEA,WA,DE)'
+    ])
   })
 
   it('icacls 失败返回 false（fail closed 方向）', () => {
@@ -200,7 +215,12 @@ describe('isUsable（沙箱账号可用性，阶段 2）', () => {
     fs.writeFileSync(pwFile, 'stub')
     expect(isUsable()).toBe(true)
     expect(isUsable('net')).toBe(false)
-    const r = await run({ command: 'curl --version', cwd: tmpdir(), timeoutMs: 5000, account: 'net' })
+    const r = await run({
+      command: 'curl --version',
+      cwd: tmpdir(),
+      timeoutMs: 5000,
+      account: 'net'
+    })
     expect(r.failClosed).toBe(true)
     expect(r.output).toContain('沙箱联网账号不可用')
   })

@@ -384,29 +384,29 @@ function startProjectIndex({ projectId, rebuild = false, deferMs = 0 }) {
     if (isShuttingDown()) return
     rebuildKb({ kbId: kb.id })
       .then((result) => {
-      if (result?.aborted) return
-      if (result?.failed) {
-        broadcast('app:notice', {
-          level: 'warn',
-          message: `工作区索引${rebuild ? '重建' : '创建'}完成，但有 ${result.failed} 个文件失败，请在知识库中查看`
-        })
-      } else {
-        broadcast('app:notice', {
-          level: 'success',
-          message: `工作区索引${rebuild ? '已重建' : '已创建'}：${project.name}`
-        })
-      }
-    })
-    .catch((e) => {
-      broadcast('kb:progress', {
-        kbId: kb.id,
-        projectId,
-        workspace: true,
-        done: true,
-        error: String((e && e.message) || e).slice(0, 300)
+        if (result?.aborted) return
+        if (result?.failed) {
+          broadcast('app:notice', {
+            level: 'warn',
+            message: `工作区索引${rebuild ? '重建' : '创建'}完成，但有 ${result.failed} 个文件失败，请在知识库中查看`
+          })
+        } else {
+          broadcast('app:notice', {
+            level: 'success',
+            message: `工作区索引${rebuild ? '已重建' : '已创建'}：${project.name}`
+          })
+        }
       })
-    })
-    .finally(() => activeProjectIndexes.delete(kb.id))
+      .catch((e) => {
+        broadcast('kb:progress', {
+          kbId: kb.id,
+          projectId,
+          workspace: true,
+          done: true,
+          error: String((e && e.message) || e).slice(0, 300)
+        })
+      })
+      .finally(() => activeProjectIndexes.delete(kb.id))
   }
   // 懒加载：deferMs > 0 时延迟启动，让「添加项目」的对话框与提示先完成渲染
   if (deferMs > 0) setTimeout(run, deferMs)

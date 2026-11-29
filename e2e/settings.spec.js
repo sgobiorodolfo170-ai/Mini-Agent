@@ -1,12 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import {
-  closeApp,
-  launchApp,
-  setupProviderAndKey,
-  unexpectedErrors
-} from './helpers'
+import { closeApp, launchApp, setupProviderAndKey, unexpectedErrors } from './helpers'
 
 let ctx
 
@@ -109,7 +104,6 @@ describe('设置页「会话」分组（会话设置迁入）', () => {
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   })
 })
-
 
 describe('设置页「智能任务」目录', () => {
   it('授权目录两类自动生效：设置页不提供路径配置', async () => {

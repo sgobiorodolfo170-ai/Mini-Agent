@@ -360,7 +360,9 @@ async function pickProjectDir() {
   if (!projectName.value.trim()) projectName.value = dirBaseName(d)
 }
 function dirBaseName(p) {
-  const parts = String(p).split(/[\\/]+/).filter(Boolean)
+  const parts = String(p)
+    .split(/[\\/]+/)
+    .filter(Boolean)
   const last = parts.length ? parts[parts.length - 1] : ''
   return last.replace(/:$/, '')
 }

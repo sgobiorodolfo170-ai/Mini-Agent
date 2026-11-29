@@ -11,9 +11,11 @@ const electronPath = require.resolve('electron')
 require('electron')
 const cp = require('node:child_process')
 const { SETUP_SCRIPT } = require('../../electron/main/agent/sandbox/setup-script')
-const { buildElevatedArguments, readJsonStripBom, enable } = require(
-  '../../electron/main/agent/sandbox/setup'
-)
+const {
+  buildElevatedArguments,
+  readJsonStripBom,
+  enable
+} = require('../../electron/main/agent/sandbox/setup')
 
 describe('SETUP_SCRIPT（提权安装脚本）', () => {
   it('覆盖账号/组/防火墙/csc/DPAPI/交换目录全部安装步骤', () => {
@@ -73,7 +75,11 @@ describe('buildElevatedArguments（提权内层命令行）', () => {
     expect(parts).toContain('MiniAgentSandbox')
     expect(parts.some((p) => p.includes('my user'))).toBe(true)
     // 引号内不应残留未闭合的裸空格
-    expect(parts.every((p) => !/\s/.test(p) || p.includes(' ') === p.includes('my user') || p.startsWith('-'))).toBe(true)
+    expect(
+      parts.every(
+        (p) => !/\s/.test(p) || p.includes(' ') === p.includes('my user') || p.startsWith('-')
+      )
+    ).toBe(true)
   })
 })
 

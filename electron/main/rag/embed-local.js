@@ -135,7 +135,12 @@ function sessionOptionsFor(cpuLevel) {
   return opts
 }
 
-async function getSession(modelsRoot, pkg, ortImpl = require('onnxruntime-node'), cpuLevel = 'low') {
+async function getSession(
+  modelsRoot,
+  pkg,
+  ortImpl = require('onnxruntime-node'),
+  cpuLevel = 'low'
+) {
   if (isShuttingDown()) throw new Error('应用正在退出，已取消模型加载')
   const level = normalizeCpuLevel(cpuLevel)
   // 档位参与缓存键：切换档位后下一次嵌入用新选项重建会话

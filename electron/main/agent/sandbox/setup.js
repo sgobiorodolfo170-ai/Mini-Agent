@@ -83,10 +83,22 @@ async function enable() {
         if (err) {
           const code = Number.isInteger(err.code)
             ? err.code
-            : parseInt(String(stdout || '').trim().split(/\r?\n/).pop(), 10)
+            : parseInt(
+                String(stdout || '')
+                  .trim()
+                  .split(/\r?\n/)
+                  .pop(),
+                10
+              )
           return resolve(Number.isFinite(code) && code !== 0 ? code : 1)
         }
-        const code = parseInt(String(stdout || '').trim().split(/\r?\n/).pop(), 10)
+        const code = parseInt(
+          String(stdout || '')
+            .trim()
+            .split(/\r?\n/)
+            .pop(),
+          10
+        )
         resolve(Number.isFinite(code) ? code : null)
       }
     )
@@ -102,7 +114,9 @@ async function enable() {
     ok: false,
     error:
       (payload && payload.error) ||
-      (exitCode === null ? '安装等待超时（6 分钟）' : '安装未完成：用户取消了管理员授权（UAC）或安装中途失败')
+      (exitCode === null
+        ? '安装等待超时（6 分钟）'
+        : '安装未完成：用户取消了管理员授权（UAC）或安装中途失败')
   }
 }
 

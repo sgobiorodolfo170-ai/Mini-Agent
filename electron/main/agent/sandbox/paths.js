@@ -43,9 +43,7 @@ function helperSourcePath() {
 
 function isReady() {
   try {
-    return (
-      fs.existsSync(helperPath()) && fs.existsSync(passwordFile()) && fs.existsSync(SWAP_DIR)
-    )
+    return fs.existsSync(helperPath()) && fs.existsSync(passwordFile()) && fs.existsSync(SWAP_DIR)
   } catch {
     return false
   }

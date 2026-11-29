@@ -62,7 +62,9 @@ describe('A. 裁定矩阵（落地方案 §4.2）', () => {
           riskLevel: t.risk
         })
         if (got !== expectedFor(t.name, t.risk, mode))
-          mismatches.push(`${t.name}(${t.risk})@${mode}: got ${got}, want ${expectedFor(t.name, t.risk, mode)}`)
+          mismatches.push(
+            `${t.name}(${t.risk})@${mode}: got ${got}, want ${expectedFor(t.name, t.risk, mode)}`
+          )
       }
     }
     expect(mismatches).toEqual([])
@@ -71,7 +73,12 @@ describe('A. 裁定矩阵（落地方案 §4.2）', () => {
   it('各模式可直接执行的工具数为 25 / 25 / 35 / 50', () => {
     const autoCount = (mode) =>
       registry.filter(
-        (t) => permission.decideToolPermission({ permission: mode, toolName: t.name, riskLevel: t.risk }) === 'auto'
+        (t) =>
+          permission.decideToolPermission({
+            permission: mode,
+            toolName: t.name,
+            riskLevel: t.risk
+          }) === 'auto'
       ).length
     expect(MODES.map(autoCount)).toEqual([25, 25, 35, 50])
   })
@@ -101,8 +108,12 @@ describe('A. 裁定矩阵（落地方案 §4.2）', () => {
   })
 
   it('破坏性命令经 escalateRisk 升到 destructive：完全访问也要确认，计划模式拒绝', () => {
-    expect(guard.escalateRisk('run_command', { command: DESTRUCTIVE_CMD }, 'side_effect')).toBe('destructive')
-    expect(guard.escalateRisk('run_command', { command: 'Write-Output ok' }, 'side_effect')).toBe('side_effect')
+    expect(guard.escalateRisk('run_command', { command: DESTRUCTIVE_CMD }, 'side_effect')).toBe(
+      'destructive'
+    )
+    expect(guard.escalateRisk('run_command', { command: 'Write-Output ok' }, 'side_effect')).toBe(
+      'side_effect'
+    )
     for (const mode of MODES) {
       expect(
         permission.decideToolPermission({
@@ -115,15 +126,34 @@ describe('A. 裁定矩阵（落地方案 §4.2）', () => {
   })
 
   it('旧值、未知值与原型键一律按 confirm 处理，readonly 旧值按 plan', () => {
-    for (const value of ['default', 'FULL', '', 'yolo', 'constructor', '__proto__', null, undefined, 0, {}]) {
+    for (const value of [
+      'default',
+      'FULL',
+      '',
+      'yolo',
+      'constructor',
+      '__proto__',
+      null,
+      undefined,
+      0,
+      {}
+    ]) {
       expect(permission.normalizePermission(value)).toBe('confirm')
       expect(
-        permission.decideToolPermission({ permission: value, toolName: 'write_file', riskLevel: 'routine' })
+        permission.decideToolPermission({
+          permission: value,
+          toolName: 'write_file',
+          riskLevel: 'routine'
+        })
       ).toBe('confirm')
     }
     expect(permission.normalizePermission('readonly')).toBe('plan')
     expect(
-      permission.decideToolPermission({ permission: 'readonly', toolName: 'write_file', riskLevel: 'routine' })
+      permission.decideToolPermission({
+        permission: 'readonly',
+        toolName: 'write_file',
+        riskLevel: 'routine'
+      })
     ).toBe('deny')
   })
 
@@ -175,12 +205,15 @@ function scripted(...turns) {
 }
 
 const callsOf = (runId, name) => repos.getRunCalls(db, runId).filter((c) => c.tool === name)
-const pendingApproval = () => db.prepare('SELECT * FROM agent_approvals WHERE status=?').get('pending')
+const pendingApproval = () =>
+  db.prepare('SELECT * FROM agent_approvals WHERE status=?').get('pending')
 const approve = (allow) => agent.respondConfirm({ requestId: pendingApproval().approval_id, allow })
 
 beforeEach(() => {
   originalElectron = require.cache[electronPath].exports
-  require.cache[electronPath].exports = { app: { getPath: () => tmpdir(), getAppPath: () => tmpdir() } }
+  require.cache[electronPath].exports = {
+    app: { getPath: () => tmpdir(), getAppPath: () => tmpdir() }
+  }
   db = dbm.open(':memory:')
   // 独立会话授权目录 = 内置公共目录（stub 的 getAppPath 指向系统临时目录 → tmpdir/workspace）
   workDir = path.join(tmpdir(), 'workspace')
@@ -218,9 +251,7 @@ const seedConversation = (permissionMode) =>
 const waitDone = (runId) =>
   expect.poll(() => agent.getRunStatus(runId).status, { timeout: 15000 }).toBe('done')
 const waitPending = (name) =>
-  expect
-    .poll(() => pendingApproval()?.tool, { timeout: 15000 })
-    .toBe(name)
+  expect.poll(() => pendingApproval()?.tool, { timeout: 15000 }).toBe(name)
 
 describe('B. 计划模式', () => {
   it('只读工具直接执行，随后写入被硬拒绝并落 permission:plan 审计', async () => {
@@ -228,10 +259,16 @@ describe('B. 计划模式', () => {
     const cid = seedConversation('plan')
     scripted(
       response({ tool_calls: [tool('read_file', { path: path.join(workDir, 'notes.txt') })] }),
-      response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'b.txt'), content: 'x' })] }),
+      response({
+        tool_calls: [tool('write_file', { path: path.join(workDir, 'b.txt'), content: 'x' })]
+      }),
       response({ content: '只做分析，不修改文件。' })
     )
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '读后写', permission: 'plan' })
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '读后写',
+      permission: 'plan'
+    })
     await waitDone(run.runId)
 
     expect(pendingApproval()).toBeUndefined()
@@ -252,7 +289,11 @@ describe('B. 计划模式', () => {
       response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }),
       response({ content: '不会执行命令。' })
     )
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '跑命令', permission: 'plan' })
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '跑命令',
+      permission: 'plan'
+    })
     await waitDone(run.runId)
 
     const calls = callsOf(run.runId, 'run_command')
@@ -266,8 +307,15 @@ describe('B. 变更前确认', () => {
   it('拒绝：不落盘、审计记 rejected、模型收到「用户拒绝」后正常收尾', async () => {
     const cid = seedConversation('confirm')
     const target = path.join(workDir, 'rejected.txt')
-    scripted(response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }), response({ content: '已取消。' }))
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'confirm' })
+    scripted(
+      response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }),
+      response({ content: '已取消。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '写文件',
+      permission: 'confirm'
+    })
     await waitPending('write_file')
     expect(pendingApproval().risk_level).toBe('routine')
     expect(approve(false)).toBe(true)
@@ -287,8 +335,15 @@ describe('B. 变更前确认', () => {
   it('允许：落盘并由 desktop 记为确认来源', async () => {
     const cid = seedConversation('confirm')
     const target = path.join(workDir, 'approved.txt')
-    scripted(response({ tool_calls: [tool('write_file', { path: target, content: 'ok' })] }), response({ content: '已写入。' }))
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'confirm' })
+    scripted(
+      response({ tool_calls: [tool('write_file', { path: target, content: 'ok' })] }),
+      response({ content: '已写入。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '写文件',
+      permission: 'confirm'
+    })
     await waitPending('write_file')
     expect(approve(true)).toBe(true)
     await waitDone(run.runId)
@@ -303,11 +358,21 @@ describe('B. 变更前确认', () => {
     const cid = seedConversation('confirm')
     scripted(
       response({ tool_calls: [tool('list_dir', { path: workDir })] }),
-      response({ tool_calls: [tool('write_file', { path: path.join(workDir, '1.txt'), content: '1' })] }),
-      response({ tool_calls: [tool('edit_file', { path: path.join(workDir, '1.txt'), oldText: '1', newText: '2' })] }),
+      response({
+        tool_calls: [tool('write_file', { path: path.join(workDir, '1.txt'), content: '1' })]
+      }),
+      response({
+        tool_calls: [
+          tool('edit_file', { path: path.join(workDir, '1.txt'), oldText: '1', newText: '2' })
+        ]
+      }),
       response({ content: '完成。' })
     )
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '多个写操作', permission: 'confirm' })
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '多个写操作',
+      permission: 'confirm'
+    })
     await waitPending('write_file')
     expect(approve(true)).toBe(true)
     await waitPending('edit_file')
@@ -324,8 +389,15 @@ describe('B. 变更前确认', () => {
 describe('B. 自主模式', () => {
   it('破坏性命令升为 destructive 并弹卡，拒绝后不执行', async () => {
     const cid = seedConversation('autonomous')
-    scripted(response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }), response({ content: '已放弃。' }))
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '删目录', permission: 'autonomous' })
+    scripted(
+      response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }),
+      response({ content: '已放弃。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '删目录',
+      permission: 'autonomous'
+    })
     await waitPending('run_command')
     expect(pendingApproval().risk_level).toBe('destructive')
     expect(approve(false)).toBe(true)
@@ -341,8 +413,15 @@ describe('B. 自主模式', () => {
 
   it('剪贴板写入与打开网址在自主模式下仍需确认', async () => {
     const cid = seedConversation('autonomous')
-    scripted(response({ tool_calls: [tool('open_url', { url: 'https://example.com' })] }), response({ content: '未打开。' }))
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '打开网页', permission: 'autonomous' })
+    scripted(
+      response({ tool_calls: [tool('open_url', { url: 'https://example.com' })] }),
+      response({ content: '未打开。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '打开网页',
+      permission: 'autonomous'
+    })
     await waitPending('open_url')
     expect(approve(false)).toBe(true)
     await waitDone(run.runId)
@@ -353,8 +432,15 @@ describe('B. 自主模式', () => {
   it('权限层放行不等于目录 guard 放行：授权目录外的写入按 autonomous 放行后被 guard 拒绝', async () => {
     const cid = seedConversation('autonomous')
     const target = path.join(outsideDir, 'outside.txt')
-    scripted(response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }), response({ content: '无法写入。' }))
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '写到目录外', permission: 'autonomous' })
+    scripted(
+      response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }),
+      response({ content: '无法写入。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '写到目录外',
+      permission: 'autonomous'
+    })
     await waitDone(run.runId)
 
     expect(pendingApproval()).toBeUndefined()
@@ -368,8 +454,15 @@ describe('B. 自主模式', () => {
 describe('B. 完全访问', () => {
   it('破坏性命令仍然弹卡（唯一例外之外的硬边界），拒绝后不执行', async () => {
     const cid = seedConversation('full')
-    scripted(response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }), response({ content: '已放弃。' }))
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '删目录', permission: 'full' })
+    scripted(
+      response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }),
+      response({ content: '已放弃。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '删目录',
+      permission: 'full'
+    })
     await waitPending('run_command')
     expect(pendingApproval().risk_level).toBe('destructive')
     expect(approve(false)).toBe(true)
@@ -409,8 +502,15 @@ describe('B. 入口归一与求交', () => {
   it('旧值 default 按变更前确认运行，并写回归一化后的 confirm', async () => {
     const cid = seedConversation('default')
     const target = path.join(workDir, 'legacy.txt')
-    scripted(response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }), response({ content: '完成。' }))
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'default' })
+    scripted(
+      response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }),
+      response({ content: '完成。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '写文件',
+      permission: 'default'
+    })
     await waitPending('write_file')
     expect(approve(true)).toBe(true)
     await waitDone(run.runId)
@@ -420,8 +520,17 @@ describe('B. 入口归一与求交', () => {
 
   it('旧值 readonly 按计划模式运行，并写回归一化后的 plan', async () => {
     const cid = seedConversation('readonly')
-    scripted(response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })] }), response({ content: '只分析。' }))
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'readonly' })
+    scripted(
+      response({
+        tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })]
+      }),
+      response({ content: '只分析。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '写文件',
+      permission: 'readonly'
+    })
     await waitDone(run.runId)
     expect(callsOf(run.runId, 'write_file')[0].confirmed_by).toBe('permission:plan')
     expect(repos.getConversation(db, cid).permission).toBe('plan')
@@ -429,8 +538,17 @@ describe('B. 入口归一与求交', () => {
 
   it('未知值按变更前确认运行，不放宽', async () => {
     const cid = seedConversation('confirm')
-    scripted(response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })] }), response({ content: '完成。' }))
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '写文件', permission: 'yolo' })
+    scripted(
+      response({
+        tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })]
+      }),
+      response({ content: '完成。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '写文件',
+      permission: 'yolo'
+    })
     await waitPending('write_file')
     expect(approve(true)).toBe(true)
     await waitDone(run.runId)
@@ -440,7 +558,12 @@ describe('B. 入口归一与求交', () => {
 
   it('会话权限 full 但 mandate 为 plan：有效权限收紧到 plan，写入被拒绝', async () => {
     const cid = seedConversation('full')
-    scripted(response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })] }), response({ content: '只分析。' }))
+    scripted(
+      response({
+        tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })]
+      }),
+      response({ content: '只分析。' })
+    )
     const run = await agent.startAgentRun({
       conversationId: cid,
       goal: '写文件',
@@ -458,7 +581,12 @@ describe('B. 入口归一与求交', () => {
 
   it('会话权限 plan 且 mandate 为 full：仍按 plan，子任务不能借 mandate 提权', async () => {
     const cid = seedConversation('plan')
-    scripted(response({ tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })] }), response({ content: '只分析。' }))
+    scripted(
+      response({
+        tool_calls: [tool('write_file', { path: path.join(workDir, 'a.txt'), content: 'x' })]
+      }),
+      response({ content: '只分析。' })
+    )
     const run = await agent.startAgentRun({
       conversationId: cid,
       goal: '写文件',
@@ -482,7 +610,11 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
       response({ tool_calls: [tool('run_command', { command: 'curl --version' })] }),
       response({ content: '完成。' })
     )
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '查版本', permission: 'full' })
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '查版本',
+      permission: 'full'
+    })
     await waitPending('run_command')
     expect(pendingApproval().risk_level).toBe('destructive')
     expect(approve(true)).toBe(true)
@@ -491,7 +623,9 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
     expect(call.confirmed_by).toBe('desktop')
     // 台账记工具声明风险级（side_effect），升级后的档位落在审批表——与既有审计语义一致
     expect(call.risk_level).toBe('side_effect')
-    expect(db.prepare('SELECT risk_level FROM agent_approvals').get().risk_level).toBe('destructive')
+    expect(db.prepare('SELECT risk_level FROM agent_approvals').get().risk_level).toBe(
+      'destructive'
+    )
     expect(call.error).toBeNull()
     expect(String(call.result)).toBeTruthy()
   }, 20000)
@@ -503,12 +637,18 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
       scripted(
         response({
           tool_calls: [
-            tool('run_command', { command: 'Write-Output marker=$env:MINIAGENT_SANDBOX_TEST_MARKER' })
+            tool('run_command', {
+              command: 'Write-Output marker=$env:MINIAGENT_SANDBOX_TEST_MARKER'
+            })
           ]
         }),
         response({ content: '完成。' })
       )
-      const run = await agent.startAgentRun({ conversationId: cid, goal: '读环境', permission: 'full' })
+      const run = await agent.startAgentRun({
+        conversationId: cid,
+        goal: '读环境',
+        permission: 'full'
+      })
       await waitDone(run.runId)
       const call = callsOf(run.runId, 'run_command')[0]
       expect(call.confirmed_by).toBe('permission:full')
@@ -526,7 +666,11 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
       response({ tool_calls: [tool('run_command', { command: 'Write-Output ok' })] }),
       response({ content: '已放弃。' })
     )
-    const run = await agent.startAgentRun({ conversationId: cid, goal: '跑命令', permission: 'full' })
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '跑命令',
+      permission: 'full'
+    })
     await waitPending('run_command')
     // 沙箱期望开启但不可用：普通命令（Write-Output）不弹免确认直跑，而是升档弹卡
     expect(pendingApproval().risk_level).toBe('destructive')
@@ -582,7 +726,11 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
         response({ tool_calls: [tool('run_command', { command: 'Write-Output ok' })] }),
         response({ content: '完成。' })
       )
-      const run = await agent.startAgentRun({ conversationId: cid, goal: '跑命令', permission: 'confirm' })
+      const run = await agent.startAgentRun({
+        conversationId: cid,
+        goal: '跑命令',
+        permission: 'confirm'
+      })
       await waitDone(run.runId)
       const call = callsOf(run.runId, 'run_command')[0]
       // 沙箱可用：不弹确认卡（无审批行）；确认来源记 sandbox；执行标记与输出走沙箱通道
@@ -605,7 +753,11 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
         response({ tool_calls: [tool('run_command', { command: 'Write-Output ok' })] }),
         response({ content: '完成。' })
       )
-      const run = await agent.startAgentRun({ conversationId: cid, goal: '跑命令', permission: 'full' })
+      const run = await agent.startAgentRun({
+        conversationId: cid,
+        goal: '跑命令',
+        permission: 'full'
+      })
       await waitDone(run.runId)
       const call = callsOf(run.runId, 'run_command')[0]
       expect(call.confirmed_by).toBe('permission:full')
@@ -626,7 +778,11 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
         response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }),
         response({ content: '已放弃。' })
       )
-      const run = await agent.startAgentRun({ conversationId: cid, goal: '删目录', permission: 'autonomous' })
+      const run = await agent.startAgentRun({
+        conversationId: cid,
+        goal: '删目录',
+        permission: 'autonomous'
+      })
       await waitPending('run_command')
       expect(pendingApproval().risk_level).toBe('destructive')
       expect(approve(false)).toBe(true)
@@ -648,7 +804,11 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
         response({ tool_calls: [tool('run_command', { command: 'curl --version' })] }),
         response({ content: '完成。' })
       )
-      const run = await agent.startAgentRun({ conversationId: cid, goal: '查版本', permission: 'confirm' })
+      const run = await agent.startAgentRun({
+        conversationId: cid,
+        goal: '查版本',
+        permission: 'confirm'
+      })
       await waitDone(run.runId)
       const call = callsOf(run.runId, 'run_command')[0]
       // 联网档可用：不弹卡（无审批行），确认来源 sandbox，执行标记 sandbox=1
@@ -677,7 +837,11 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
         response({ tool_calls: [tool('run_command', { command: 'curl --version' })] }),
         response({ content: '已放弃。' })
       )
-      const run = await agent.startAgentRun({ conversationId: cid, goal: '查版本', permission: 'confirm' })
+      const run = await agent.startAgentRun({
+        conversationId: cid,
+        goal: '查版本',
+        permission: 'confirm'
+      })
       await waitPending('run_command')
       expect(pendingApproval().risk_level).toBe('destructive')
       expect(approve(false)).toBe(true)
@@ -699,7 +863,11 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
         response({ tool_calls: [tool('run_command', { command: DESTRUCTIVE_CMD })] }),
         response({ content: '已放弃。' })
       )
-      const run = await agent.startAgentRun({ conversationId: cid, goal: '删目录', permission: 'autonomous' })
+      const run = await agent.startAgentRun({
+        conversationId: cid,
+        goal: '删目录',
+        permission: 'autonomous'
+      })
       await waitPending('run_command')
       expect(pendingApproval().risk_level).toBe('destructive')
       expect(approve(false)).toBe(true)

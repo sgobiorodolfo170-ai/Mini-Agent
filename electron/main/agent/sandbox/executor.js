@@ -255,7 +255,8 @@ function run({ command, cwd, timeoutMs = 60000, account = 'offline' }) {
         if (!parsed.ok) {
           // helper 层失败（登录失败/exe 损坏/异常退出）→ 降级：后续决策立即按不可用处理
           markDegraded(account)
-          const detail = parsed.error + (err && !err.killed ? `（${String(err.message).slice(0, 120)}）` : '')
+          const detail =
+            parsed.error + (err && !err.killed ? `（${String(err.message).slice(0, 120)}）` : '')
           return resolve(failClosed(`helper 执行失败: ${String(detail).slice(0, 300)}`))
         }
         if (parsed.timedOut) {
@@ -283,4 +284,13 @@ function resetDirCache() {
   }
 }
 
-module.exports = { run, isReady, isUsable, markDegraded, resetUsability, ensureDirAcl, parseHelperLine, resetDirCache }
+module.exports = {
+  run,
+  isReady,
+  isUsable,
+  markDegraded,
+  resetUsability,
+  ensureDirAcl,
+  parseHelperLine,
+  resetDirCache
+}

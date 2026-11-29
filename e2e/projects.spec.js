@@ -273,9 +273,7 @@ describe('项目工作目录', () => {
       await win.getByTestId('project-pick').click()
       await expect.poll(() => win.getByTestId('project-name').inputValue()).toBe(path.basename(dir))
       await win.getByTestId('project-confirm').click()
-      await win
-        .locator('[data-testid="project-item"]', { hasText: path.basename(dir) })
-        .waitFor()
+      await win.locator('[data-testid="project-item"]', { hasText: path.basename(dir) }).waitFor()
 
       // 成功提示 toast 位于标题栏（40px）之下，不再压在标题栏上
       const toast = win.getByText(/项目已添加/)

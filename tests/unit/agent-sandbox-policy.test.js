@@ -16,7 +16,13 @@ describe('sanitizeChildEnv（子进程环境白名单）', () => {
       USERPROFILE: 'C:\\Users\\me',
       APPDATA: 'C:\\Users\\me\\AppData\\Roaming'
     })
-    expect(Object.keys(env).sort()).toEqual(['APPDATA', 'PSModulePath', 'Path', 'TEMP', 'USERPROFILE'])
+    expect(Object.keys(env).sort()).toEqual([
+      'APPDATA',
+      'PSModulePath',
+      'Path',
+      'TEMP',
+      'USERPROFILE'
+    ])
   })
 
   it('丢弃非白名单变量与敏感命名变量', () => {
@@ -86,7 +92,9 @@ describe('outboundReason（出界预判）', () => {
 
   it('写语义 + 授权目录外路径命中 write-outside；目录内或相对路径不命中', () => {
     expect(outboundReason('Set-Content C:\\Windows\\temp\\x.txt v', DIRS)).toBe('write-outside')
-    expect(outboundReason('Copy-Item D:\\proj\\repo\\a C:\\Users\\me\\b', DIRS)).toBe('write-outside')
+    expect(outboundReason('Copy-Item D:\\proj\\repo\\a C:\\Users\\me\\b', DIRS)).toBe(
+      'write-outside'
+    )
     expect(outboundReason('Get-Process > C:\\temp\\p.txt', DIRS)).toBe('write-outside')
     expect(outboundReason('Copy-Item \\\\server\\share\\a C:\\x', DIRS)).toBe('write-outside')
     expect(outboundReason('Out-File D:\\proj\\repo\\out.txt', DIRS)).toBeNull()
@@ -96,7 +104,9 @@ describe('outboundReason（出界预判）', () => {
   })
 
   it('只读命令不命中（沙箱不限读，与引入方案 §2 非目标一致）', () => {
-    expect(outboundReason('Get-Content C:\\Windows\\System32\\drivers\\etc\\hosts', DIRS)).toBeNull()
+    expect(
+      outboundReason('Get-Content C:\\Windows\\System32\\drivers\\etc\\hosts', DIRS)
+    ).toBeNull()
     expect(outboundReason('git -C C:\\other\\repo status', DIRS)).toBeNull()
   })
 
@@ -131,7 +141,12 @@ describe('escalateRisk × 出界预判（guard 集成）', () => {
       'destructive'
     )
     expect(
-      escalateRisk('run_command', { command: 'Set-Content C:\\Windows\\t\\x v' }, 'side_effect', DIRS)
+      escalateRisk(
+        'run_command',
+        { command: 'Set-Content C:\\Windows\\t\\x v' },
+        'side_effect',
+        DIRS
+      )
     ).toBe('destructive')
     expect(escalateRisk('run_command', { command: 'Write-Output ok' }, 'side_effect', DIRS)).toBe(
       'side_effect'
