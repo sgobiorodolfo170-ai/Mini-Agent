@@ -15,14 +15,19 @@ jobs:
           node-version: 22
           cache: npm
       # faiss-node 预编译只覆盖 napi v6-v8，新 Node 请求 v127 会 404 回退源码编译；
-      # FAISS 源码编译需要 BLAS，runner 预装 vcpkg 装 OpenBLAS 供 CMake 查找（CMAKE_PREFIX_PATH），
-      # 编译产物运行期动态链接 openblas.dll，把 vcpkg bin 目录追加进 PATH 供测试进程加载
+      # FAISS 源码编译需要 BLAS+LAPACK：vcpkg 的 openblas 不含 LAPACK 符号（cheev_ 找不到），
+      # 改用官方 OpenBLAS 发行包（含完整 LAPACK；-x64-64 是 ILP64 变体不可用），
+      # CMAKE_PREFIX_PATH 供 CMake 查找，bin 目录追加进 PATH 供编译产物运行期加载 libopenblas.dll
       - name: Install OpenBLAS (for faiss-node source build)
-        run: vcpkg install openblas:x64-windows-release
-      - name: Expose OpenBLAS to CMake and PATH
         run: |
-          Add-Content $env:GITHUB_ENV 'CMAKE_PREFIX_PATH=C:\vcpkg\installed\x64-windows-release'
-          Add-Content $env:GITHUB_PATH 'C:\vcpkg\installed\x64-windows-release\bin'
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri 'https://github.com/xianyi/OpenBLAS/releases/download/v0.3.34/OpenBLAS-0.3.34-x64.zip' -OutFile openblas.zip
+          Expand-Archive openblas.zip -DestinationPath 'C:\openblas' -Force
+          $lib = Get-ChildItem 'C:\openblas' -Recurse -Filter 'libopenblas.lib' | Select-Object -First 1
+          if (-not $lib) { throw 'libopenblas.lib not found in archive' }
+          $prefix = $lib.Directory.Parent.FullName
+          Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$prefix"
+          Add-Content $env:GITHUB_PATH (Join-Path $prefix 'bin')
       - run: npm ci
       - run: npm run format
       - run: npm run lint
