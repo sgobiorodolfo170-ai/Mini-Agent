@@ -1,15 +1,53 @@
-// CI 诊断探针：单独验证 playwright-core 能否连上应用的调试管道。
-// 失败时 playwright 的超时错误会附带应用 stderr 捕获，定位 Electron 在 runner 上的启动卡点。
-const { _electron } = require('playwright-core')
+// CI 诊断探针 v2：两阶段定位 Electron 在 runner 上的启动卡点。
+// 阶段 A：脱离 playwright 直接 spawn 应用，ELECTRON_ENABLE_LOGGING=1 打印应用 stderr，
+//         观察应用本体是否能完成启动（出现主窗口/退出码）。
+// 阶段 B：playwright _electron.launch（原路径），确认管道引导是否仍卡死。
+const { spawn } = require('child_process')
 const path = require('path')
 const os = require('os')
 
-;(async () => {
+const electron = path.join('node_modules', 'electron', 'dist', 'electron.exe')
+const extraArgs = (process.env.MINIAGENT_E2E_ELECTRON_ARGS || '')
+  .split(' ')
+  .map((s) => s.trim())
+  .filter(Boolean)
+
+function phaseA() {
+  return new Promise((resolve) => {
+    const t0 = Date.now()
+    console.log(`[A] standalone spawn: ${electron} . ${extraArgs.join(' ')}`)
+    const child = spawn(electron, ['.', ...extraArgs], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        MINIAGENT_USER_DATA: path.join(os.tmpdir(), `miniagent-probeA-${Date.now()}`),
+        ELECTRON_ENABLE_LOGGING: '1'
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    let out = 0
+    child.stdout.on('data', (d) => {
+      if (out < 30) console.log(`[A out +${Date.now() - t0}ms]`, d.toString().trim().slice(0, 240))
+      out++
+    })
+    child.stderr.on('data', (d) => {
+      if (out < 30) console.log(`[A err +${Date.now() - t0}ms]`, d.toString().trim().slice(0, 240))
+      out++
+    })
+    child.on('exit', (code, signal) =>
+      console.log(`[A] EXITED +${Date.now() - t0}ms code=${code} signal=${signal}`)
+    )
+    setTimeout(() => {
+      console.log(`[A] ALIVE after 25s: ${child.exitCode === null}, pid=${child.pid}`)
+      child.kill()
+      resolve()
+    }, 25000)
+  })
+}
+
+async function phaseB() {
+  const { _electron } = require('playwright-core')
   const t0 = Date.now()
-  const extraArgs = (process.env.MINIAGENT_E2E_ELECTRON_ARGS || '')
-    .split(' ')
-    .map((s) => s.trim())
-    .filter(Boolean)
   try {
     const app = await _electron.launch({
       args: ['.', ...extraArgs],
@@ -17,25 +55,30 @@ const os = require('os')
       timeout: 25000,
       env: {
         ...process.env,
-        MINIAGENT_USER_DATA: path.join(os.tmpdir(), `miniagent-probe-${Date.now()}`),
+        MINIAGENT_USER_DATA: path.join(os.tmpdir(), `miniagent-probeB-${Date.now()}`),
         ELECTRON_ENABLE_LOGGING: '1'
       },
       logger: {
         isEnabled: () => true,
         log: (name, severity, message) =>
           console.log(
-            `[pw ${Date.now() - t0}ms] ${name} ${severity}: ${String(message).slice(0, 240)}`
+            `[B ${Date.now() - t0}ms] ${name} ${severity}: ${String(message).slice(0, 200)}`
           )
       }
     })
-    console.log(`LAUNCH OK in ${Date.now() - t0}ms, windows=${app.windows().length}`)
+    console.log(`[B] LAUNCH OK in ${Date.now() - t0}ms, windows=${app.windows().length}`)
     await app.close()
-    console.log('PROBE_RESULT=OK')
-    process.exit(0)
+    return true
   } catch (e) {
-    console.log(`LAUNCH FAILED after ${Date.now() - t0}ms`)
-    console.log(String((e && e.message) || e).slice(0, 3000))
-    console.log('PROBE_RESULT=FAILED')
-    process.exit(1)
+    console.log(`[B] LAUNCH FAILED after ${Date.now() - t0}ms`)
+    console.log(String((e && e.message) || e).slice(0, 2500))
+    return false
   }
+}
+
+;(async () => {
+  await phaseA()
+  const ok = await phaseB()
+  console.log(`PROBE_RESULT=${ok ? 'OK' : 'FAILED'}`)
+  process.exit(ok ? 0 : 1)
 })()
