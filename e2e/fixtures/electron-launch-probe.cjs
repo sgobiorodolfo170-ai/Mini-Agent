@@ -1,4 +1,4 @@
-// CI 诊断探针 v7b：应用裸启动 + NODE_OPTIONS 注入 require 跟踪器（绝对路径）。
+// CI 探针：裸启动应用并确认运行日志落盘，避免仅凭进程存活误判初始化成功。
 // 观察主脚本 require 链走到哪里停止（runner 上 120s）。
 const { spawn } = require('child_process')
 const fs = require('fs')
@@ -61,16 +61,19 @@ const tracerPath = path.resolve('e2e/fixtures/req-tracer.cjs').replace(/\\/g, '/
   }, 30000)
   await new Promise((r) => setTimeout(r, 120000))
   clearInterval(timer)
-  console.log(`[S] ALIVE after 120s: ${child.exitCode === null}`)
+  const alive = child.exitCode === null
+  console.log(`[S] ALIVE after 120s: ${alive}`)
   child.kill('SIGKILL')
   await new Promise((r) => setTimeout(r, 1500))
   const logPath = path.join(userData, 'logs', 'runtime.log')
-  if (fs.existsSync(logPath)) {
+  const runtimeLogReady = fs.existsSync(logPath)
+  if (runtimeLogReady) {
     console.log('[post] runtime.log tail:')
     console.log(fs.readFileSync(logPath, 'utf8').split('\n').slice(-40).join('\n').slice(0, 5000))
   } else {
     console.log('[post] runtime.log NOT FOUND')
   }
-  console.log('PROBE_RESULT=DIAGNOSTIC_DONE')
-  process.exit(0)
+  const ok = alive && runtimeLogReady
+  console.log(`PROBE_RESULT=${ok ? 'OK' : 'FAIL'}`)
+  process.exit(ok ? 0 : 1)
 })()
