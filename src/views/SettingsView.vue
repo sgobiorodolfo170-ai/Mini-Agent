@@ -697,6 +697,10 @@ function setModelParam(m, field, value) {
   const n = value === '' || value === null ? null : Number(value)
   m[field] = Number.isFinite(n) && n > 0 ? n : null
 }
+function setModelFlag(m, field, value) {
+  if (!m) return
+  m[field] = !!value
+}
 
 // ---------- 运行日志 ----------
 // 日志由主进程写入 userData/logs/runtime.log，这里只读最近 500 条；
@@ -1171,7 +1175,7 @@ async function openLogFolder() {
                     data-testid="model-params"
                   >
                     <div class="text-xs text-ink-secondary">模型参数 · {{ m.id }}</div>
-                    <div class="grid grid-cols-2 gap-3">
+                    <div class="grid grid-cols-3 gap-3">
                       <label>
                         <span class="field-label !text-xs">最大输出长度</span>
                         <input
@@ -1197,6 +1201,39 @@ async function openLogFolder() {
                           @input="setModelParam(m, 'maxChars', $event.target.value)"
                         />
                         <span class="field-help !mt-0.5">历史消息进入请求的字符预算</span>
+                      </label>
+                      <label>
+                        <span class="field-label !text-xs">上下文窗口（tokens）</span>
+                        <input
+                          :value="modelParam(m, 'contextWindow')"
+                          type="number"
+                          min="1"
+                          placeholder="如 128000"
+                          data-testid="model-context-window"
+                          class="field-input !h-8 text-xs"
+                          @input="setModelParam(m, 'contextWindow', $event.target.value)"
+                        />
+                        <span class="field-help !mt-0.5">与字符上限取较小值</span>
+                      </label>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-4 text-xs text-ink-secondary">
+                      <label class="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          :checked="m.tools !== false"
+                          data-testid="model-tools"
+                          @change="setModelFlag(m, 'tools', $event.target.checked)"
+                        />
+                        支持工具调用
+                      </label>
+                      <label class="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          :checked="m.reasoning === true"
+                          data-testid="model-reasoning"
+                          @change="setModelFlag(m, 'reasoning', $event.target.checked)"
+                        />
+                        推理模型
                       </label>
                     </div>
                     <div class="flex justify-end">

@@ -3,6 +3,7 @@ const dbm = require('../../store/db')
 const { chatStream, chatOnce, GatewayError } = require('./client')
 const scheduler = require('./scheduler')
 const { buildContext } = require('./context')
+const { contextCharsForModel, supportsVision } = require('./model-info')
 const { decryptSecret } = require('../../store/keys')
 const { broadcast } = require('../notify')
 const { searchKb } = require('../rag/index')
@@ -21,7 +22,6 @@ const superseded = new Set()
 const CHECKPOINT_MS = 500
 const CHECKPOINT_CHARS = 2048
 
-const DEFAULT_CONTEXT_CHARS = 12000
 const DEFAULT_KEEP_TURNS = 20
 
 function safeJson(s, d) {
@@ -97,9 +97,7 @@ function effectiveParams(globalPolicy, provider, modelId, legacyPolicy) {
 }
 
 function isVisionModel(provider, model) {
-  const models = safeJson(provider && provider.models, []) || []
-  const m = models.find((x) => x.id === model)
-  return !!(m && m.vision)
+  return supportsVision(modelParams(provider, model))
 }
 
 function withTextAttachments(content, atts) {
@@ -237,7 +235,7 @@ async function startStream({ conversationId, assistantMsgId, kbIds, attachments 
     const messages = buildContext({
       systemPrompt: conv && conv.systemPrompt,
       history,
-      maxChars: Number(params.maxChars) || DEFAULT_CONTEXT_CHARS,
+      maxChars: contextCharsForModel(modelParams(provider, model), params.maxChars),
       keepTurns: Number(params.keepTurns) || DEFAULT_KEEP_TURNS,
       kbBlocks
     })

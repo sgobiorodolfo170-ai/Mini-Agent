@@ -27,10 +27,12 @@ const {
   resolveModel,
   msgOut,
   effectiveParams,
+  modelParams,
   safeJson,
   retrieveKbBlocks,
   isVisionModel
 } = require('../gateway/index')
+const { contextCharsForModel, supportsTools } = require('../gateway/model-info')
 const { decryptSecret } = require('../../store/keys')
 const { broadcast } = require('../notify')
 const { defineTools } = require('./tools')
@@ -1406,6 +1408,13 @@ async function doAgentRun({
   const settings = inherited || repos.getAllSettings(db)
   const conv = repos.getConversation(db, conversationId)
   const params = resolveAgentParams(settings, conv, provider, model)
+  const modelInfo = modelParams(provider, model)
+  const contextChars = contextCharsForModel(modelInfo, params.maxChars)
+  if (!supportsTools(modelInfo)) {
+    throw new Error(
+      '当前模型未标记支持工具调用，无法执行智能任务；请在模型参数中勾选“支持工具调用”'
+    )
+  }
   // 视觉能力来自模型条目的手工标记：未标记时工具不返回图片，避免供应商直接报错。
   const supportsVision = isVisionModel(provider, model)
   // 画布按项目隔离：没有项目的会话不注册画布工具。
@@ -1728,7 +1737,9 @@ async function doAgentRun({
   // 上下文压缩：只在超预算且被裁掉的中段发生变化时调用一次摘要，最多 4 次/运行。
   // 摘要失败不阻断主流程，退回纯裁剪；摘要不写入检查点，恢复后按需重算。
   const MAX_COMPACTIONS = 4
-  const compactBudget = Math.max(2000, Math.floor((Number(params.maxChars) || 12000) * 0.9))
+  // 70% 预压缩、90% 硬裁剪；contextChars 已按模型 contextWindow 与用户 maxChars 取较小值。
+  const softBudget = Math.max(2000, Math.floor(contextChars * 0.7))
+  const hardBudget = Math.max(2000, Math.floor(contextChars * 0.9))
   let contextSummary = ''
   let contextSummaryCovered = 0
   let lastCompactionKey = ''
@@ -1764,9 +1775,8 @@ async function doAgentRun({
   const modelCallWith = (apiKey) => async (msgs, context) => {
     if (!(await getControlRuntime(db).runs.checkpoint(runId, state)))
       return { content: '', toolCalls: [], stopped: true }
-    let requestMessages = trimAgentMessages(msgs, params.maxChars)
-    // 90% 触发摘要压缩，预留 10% 给摘要本身与下一步工具结果；70% 预压缩待接入 contextWindow 后再做。
-    const plan = planAgentContext(msgs, compactBudget)
+    let requestMessages = trimAgentMessages(msgs, hardBudget)
+    const plan = planAgentContext(msgs, softBudget)
     if (plan.droppedUnits.length && compactionCount < MAX_COMPACTIONS) {
       const key = `${plan.droppedUnits.length}:${plan.droppedChars}`
       if (key !== lastCompactionKey) {
@@ -1782,6 +1792,7 @@ async function doAgentRun({
               conversationId,
               droppedUnits: plan.droppedUnits.length,
               summaryChars: summary.length,
+              contextChars,
               compactionCount
             }
             broadcast('agent:event', { type: 'compaction', ...payload })
@@ -1811,12 +1822,7 @@ async function doAgentRun({
       }
     }
     if (contextSummary) {
-      requestMessages = withContextSummary(
-        msgs,
-        compactBudget,
-        contextSummary,
-        contextSummaryCovered
-      )
+      requestMessages = withContextSummary(msgs, softBudget, contextSummary, contextSummaryCovered)
     }
     const payload = {
       model,
