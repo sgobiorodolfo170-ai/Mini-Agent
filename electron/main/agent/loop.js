@@ -1,5 +1,7 @@
 // Pure agent loop: model-call driven tool execution with risk gates.
 // Dependencies are injected so this stays unit-testable.
+const { truncateText } = require('./truncate')
+
 function safeParseJson(s) {
   try {
     return JSON.parse(s)
@@ -176,7 +178,7 @@ async function runAgentLoop({
         }
       }
       if (typeof resultText !== 'string') resultText = String(resultText == null ? '' : resultText)
-      if (resultText.length > 20000) resultText = resultText.slice(0, 20000) + '…(截断)'
+      resultText = truncateText(resultText, { maxChars: 20000 })
       if (onEvent) onEvent('tool-done', { name, ok, result: resultText })
       heartbeat('tool_done', { tool: name, ok })
       msgs.push({ role: 'tool', tool_call_id: tc.id || name, content: resultText })

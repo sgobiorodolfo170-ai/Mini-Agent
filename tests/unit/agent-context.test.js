@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest'
-import { DEFAULT_MAX_CHARS, groupUnits, trimAgentMessages } from '../../electron/main/agent/context'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  DEFAULT_MAX_CHARS,
+  compactAgentMessages,
+  groupUnits,
+  planAgentContext,
+  renderDroppedTranscript,
+  trimAgentMessages,
+  withContextSummary
+} from '../../electron/main/agent/context'
 
 function toolPair(id, size) {
   return [
@@ -91,5 +99,64 @@ describe('trimAgentMessages', () => {
     const trimmed = trimAgentMessages(messages, 2000)
     expect(trimmed).toHaveLength(3)
     expect(trimmed.at(-1).content[1].type).toBe('image_url')
+  })
+})
+
+describe('planAgentContext / compactAgentMessages', () => {
+  const messages = () => [
+    { role: 'system', content: 'S' },
+    { role: 'user', content: '目标' },
+    ...toolPair('old', 5000),
+    ...toolPair('new', 5000),
+    { role: 'assistant', content: '完成' }
+  ]
+
+  it('plans kept and dropped units with a stable dropped size', () => {
+    const plan = planAgentContext(messages(), 7000)
+    expect(plan.droppedUnits).toHaveLength(1)
+    expect(plan.droppedChars).toBeGreaterThan(5000)
+    expect(plan.kept.some((m) => m.tool_call_id === 'new')).toBe(true)
+    expect(plan.kept.some((m) => m.tool_call_id === 'old')).toBe(false)
+  })
+
+  it('renders dropped transcript without image base64', () => {
+    const transcript = renderDroppedTranscript([
+      [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '看图' },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(5000) } }
+          ]
+        }
+      ]
+    ])
+    expect(transcript).toContain('看图')
+    expect(transcript).toContain('[图片]')
+    expect(transcript).not.toContain('base64')
+  })
+
+  it('replaces dropped units with a summary when the summarizer succeeds', async () => {
+    const summarize = vi.fn(async () => '已完成 old 读取；下一步处理 new')
+    const result = await compactAgentMessages(messages(), 7000, summarize)
+    expect(result.compacted).toBe(true)
+    expect(result.droppedUnits).toBe(1)
+    expect(result.messages.some((m) => String(m.content).includes('上下文摘要'))).toBe(true)
+    expect(result.messages.some((m) => m.tool_call_id === 'new')).toBe(true)
+    expect(result.messages.some((m) => m.tool_call_id === 'old')).toBe(false)
+    expect(summarize).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to trimming when the summarizer fails or returns empty', async () => {
+    const result = await compactAgentMessages(messages(), 7000, async () => {
+      throw new Error('summary down')
+    })
+    expect(result.compacted).toBe(false)
+    expect(result.messages.some((m) => String(m.content).includes('上下文已裁剪'))).toBe(true)
+  })
+
+  it('adds an extra-cut note when new units were dropped after the summary', () => {
+    const out = withContextSummary(messages(), 7000, '摘要', 0)
+    expect(out.some((m) => String(m.content).includes('摘要之后又有 1 段'))).toBe(true)
   })
 })

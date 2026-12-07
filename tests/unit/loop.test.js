@@ -211,6 +211,31 @@ describe('runAgentLoop', () => {
     expect(visual.content.some((part) => part.type === 'image_url')).toBe(true)
   })
 
+  it('keeps head and tail when a tool result is oversized', async () => {
+    let calls = 0
+    const result = await runAgentLoop({
+      messages: [],
+      toolMap,
+      modelCall: async () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            content: '',
+            toolCalls: [toolCall('c1', 'echo', { text: 'big' })],
+            finishReason: 'tool_calls'
+          }
+        }
+        return { content: '完成', toolCalls: [], finishReason: 'stop' }
+      },
+      decide: async () => ({ allowed: true, confirmedBy: 'auto' }),
+      execute: async () => `HEAD${'x'.repeat(30000)}TAIL`
+    })
+    const toolMessage = result.messages.find((m) => m.role === 'tool')
+    expect(toolMessage.content.startsWith('HEAD')).toBe(true)
+    expect(toolMessage.content.endsWith('TAIL')).toBe(true)
+    expect(toolMessage.content).toContain('中间省略')
+  })
+
   it('drops tool images when the model is not marked as vision capable', async () => {
     let calls = 0
     const result = await runAgentLoop({

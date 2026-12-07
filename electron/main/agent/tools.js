@@ -3,6 +3,7 @@ const path = require('path')
 const { execFile } = require('child_process')
 const { assertAllowed, readFileAllowed, writeFileAllowed, updateFileAllowed } = require('./guard')
 const { applyPatch } = require('./apply-patch')
+const { truncateText } = require('./truncate')
 const { webSearch } = require('./web-search')
 const { createBrowserSession } = require('./browser-session')
 const { withMcpServer } = require('./mcp-client')
@@ -98,16 +99,19 @@ function defineTools(ctx) {
         const buf = readFileAllowed(ctx.authorizedDirs, p, 2 * 1024 * 1024)
         if (!buf) return '文件过大(>2MB)，拒绝读取'
         const text = buf.toString('utf8')
-        if (offset === undefined && limit === undefined) return text.slice(0, 20000)
+        if (offset === undefined && limit === undefined) {
+          if (text.length <= 20000) return text
+          return `${text.slice(0, 20000)}\n…（文件共 ${text.length} 字符；可用 offset/limit 继续读取）`
+        }
         const lines = text.split(/\r?\n/)
         const start = Math.max(1, Math.trunc(Number(offset)) || 1)
         const count = Math.max(1, Math.min(2000, Math.trunc(Number(limit)) || 200))
         const selected = lines.slice(start - 1, start - 1 + count)
         if (!selected.length) return `(第 ${start} 行之后没有内容)`
-        return selected
-          .map((line, index) => `${start + index}|${line}`)
-          .join('\n')
-          .slice(0, 20000)
+        const out = selected.map((line, index) => `${start + index}|${line}`).join('\n')
+        return out.length > 20000
+          ? `${out.slice(0, 20000)}\n…（本段还有内容；可增大 offset 继续读取）`
+          : out
       }
     },
     {
@@ -184,7 +188,7 @@ function defineTools(ctx) {
           : await runPowerShell(command, ctx.workingDir, 60000, { env: sanitizeChildEnv() })
         // 阶段 2 审计：run_command 是否真实在沙箱内执行（fail closed 结果 sandboxed=false）
         ctx.lastCommandSandboxed = sandboxOn ? r.sandboxed === true : false
-        return String(r.output).slice(0, 20000)
+        return truncateText(String(r.output), { maxChars: 20000 })
       }
     },
     {
@@ -204,7 +208,7 @@ function defineTools(ctx) {
           headers: { 'User-Agent': 'Mozilla/5.0 (Mini-Agent)' }
         })
         const html = await res.text()
-        return htmlToText(html).slice(0, 20000) || '(空页面)'
+        return truncateText(htmlToText(html), { maxChars: 20000 }) || '(空页面)'
       }
     },
     {
