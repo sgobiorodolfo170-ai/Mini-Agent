@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { defineTools, htmlToText } from '../../electron/main/agent/tools'
+import { defineTools, htmlToText, imageToolResult } from '../../electron/main/agent/tools'
 
 let dir
 let ctx
@@ -211,6 +211,43 @@ describe('file tools honor the authorized-directory guard', () => {
       fs.rmSync(inside, { force: true })
       fs.rmSync(outside, { force: true })
     }
+  })
+})
+
+describe('imageToolResult', () => {
+  it('returns path/size text without vision and never throws for missing files', () => {
+    const result = { path: path.join(dir, 'shot.png'), width: 640, height: 480 }
+    const text = imageToolResult(result, { supportsVision: false }, '截图')
+    expect(text).toContain('640×480')
+    expect(text).toContain('shot.png')
+    expect(typeof imageToolResult(result, { supportsVision: true }, '截图')).toBe('string')
+  })
+
+  it('returns multimodal content for a vision model and resizes wide images', () => {
+    const calls = []
+    const resized = {
+      toPNG: () => Buffer.from('PNGDATA')
+    }
+    const image = {
+      isEmpty: () => false,
+      getSize: () => ({ width: 2000, height: 1000 }),
+      resize: (options) => {
+        calls.push(options)
+        return resized
+      },
+      toPNG: () => Buffer.from('ORIGINAL')
+    }
+    const result = imageToolResult(
+      { path: path.join(dir, 'wide.png'), width: 2000, height: 1000 },
+      {
+        supportsVision: true,
+        nativeImage: { createFromPath: () => image }
+      },
+      '截图'
+    )
+    expect(calls).toEqual([{ width: 1280 }])
+    expect(result.content[1]).toMatchObject({ type: 'image_url' })
+    expect(result.content[1].image_url.url).toContain('base64')
   })
 })
 
@@ -774,9 +811,9 @@ describe('会话管理工具（session_*）', () => {
       runResult: noop,
       runCancel: noop
     })
-    expect(full).toHaveLength(52)
+    expect(full).toHaveLength(53)
     expect(Object.fromEntries(full.map((t) => [t.name, t.risk]))).toEqual({
-      // 只读（25）
+      // 只读（26）
       list_dir: 'readonly',
       read_file: 'readonly',
       search_files: 'readonly',
@@ -802,6 +839,7 @@ describe('会话管理工具（session_*）', () => {
       run_status: 'readonly',
       run_result: 'readonly',
       mcp_list_tools: 'readonly',
+      request_permission: 'readonly',
       // 常规操作（11）
       write_file: 'routine',
       edit_file: 'routine',

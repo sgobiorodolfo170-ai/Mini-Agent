@@ -303,11 +303,41 @@ function createApprovalService({ db, timeoutMs = 300000, events = null }) {
     return { ok: true, approvalId, revokedAt: now }
   }
 
+  function grantedPaths({ conversationId, projectId, now = Date.now() } = {}) {
+    const rows = db
+      .prepare(
+        `SELECT * FROM agent_approvals
+         WHERE status='approved' AND revoked_at IS NULL AND expires_at>?
+           AND tool='permission:path' AND scope IN ('session','project')
+         ORDER BY decided_at DESC`
+      )
+      .all(now)
+    const paths = []
+    const seen = new Set()
+    for (const row of rows) {
+      if (row.scope === 'session' && row.conversation_id !== conversationId) continue
+      if (row.scope === 'project' && (!projectId || row.project_id !== projectId)) continue
+      let args
+      try {
+        args = JSON.parse(row.canonical_args)
+      } catch {
+        continue
+      }
+      const value = String((args && (args.path || args.value)) || '')
+      if (!value) continue
+      const key = value.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      paths.push(value)
+    }
+    return paths
+  }
+
   function get(approvalId) {
     return db.prepare('SELECT * FROM agent_approvals WHERE approval_id=?').get(approvalId)
   }
 
-  return { decide, respond, cancelRun, listScopes, revoke, get }
+  return { decide, respond, cancelRun, listScopes, revoke, grantedPaths, get }
 }
 
 module.exports = { SCOPES, SCOPE_TTL, baseScopeKey, createApprovalService }

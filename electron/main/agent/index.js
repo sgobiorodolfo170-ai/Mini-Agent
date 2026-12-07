@@ -1435,6 +1435,23 @@ async function doAgentRun({
   const worktreePath =
     workspaceInfo && workspaceInfo.mode === 'worktree' ? workspaceInfo.path : null
   const authorizedDirs = resolveAuthorizedDirs(db, conversationId, worktreePath)
+  // 已批准且未撤销的路径授权：随会话/项目作用域在后续 Run 继续生效。
+  try {
+    const granted = getControlRuntime(db).approvals.grantedPaths({
+      conversationId,
+      projectId: conv && conv.projectId ? conv.projectId : null
+    })
+    for (const dir of granted) {
+      const resolved = path.resolve(dir)
+      if (
+        !authorizedDirs.some((item) => path.resolve(item).toLowerCase() === resolved.toLowerCase())
+      ) {
+        authorizedDirs.push(resolved)
+      }
+    }
+  } catch {
+    // 授权读取失败不影响主流程；本次仍按原授权目录执行。
+  }
   const mcpConfig = parseMcpServersDetailed(settings.agentMcpServers)
   reportMcpDiagnostics(mcpConfig.diagnostics)
   const ctx = {
@@ -1510,6 +1527,39 @@ async function doAgentRun({
     commandSandbox: settings.agentCommandSandbox === 'on' ? 'on' : 'off',
     commandSandboxNet: settings.agentCommandSandboxNet === 'on' ? 'on' : 'off',
     commandRoute: 'offline'
+  }
+  // 升级请求：工具因授权目录被拒后，模型可申请一个路径；必须用户批准，plan 模式直接拒绝。
+  ctx.requestPathGrant = async (target, reason = '') => {
+    if (state.permission === 'plan') throw new Error('计划模式不能申请额外路径权限')
+    const value = path.resolve(String(target || ''))
+    if (!value) throw new Error('路径不能为空')
+    if (authorizedDirs.some((item) => path.resolve(item).toLowerCase() === value.toLowerCase())) {
+      return `路径已在授权范围内：${value}`
+    }
+    const decision = await getControlRuntime(db).approvals.decide({
+      runId,
+      conversationId,
+      projectId: conv && conv.projectId ? conv.projectId : null,
+      name: 'permission:path',
+      args: { path: value, reason: String(reason || '').slice(0, 300) },
+      riskLevel: 'destructive',
+      scopeKey: `grant:path:${value.toLowerCase()}`,
+      policyRuleId: null
+    })
+    if (!decision.allowed) throw new Error('用户拒绝授予路径访问权限')
+    if (!authorizedDirs.some((item) => path.resolve(item).toLowerCase() === value.toLowerCase())) {
+      authorizedDirs.push(value)
+    }
+    broadcast('agent:event', {
+      type: 'permission',
+      runId,
+      conversationId,
+      kind: 'path',
+      value,
+      scope: decision.scope || 'once',
+      allowed: true
+    })
+    return `已获得路径访问权限：${value}（${decision.scope || 'once'}）`
   }
   // 会话管理：子会话继承本运行的权限等级，不擅自提权。
   // 参数透传与目标会话归属校验集中在 session-bridge，便于单测覆盖。

@@ -25,6 +25,7 @@ const allowLabel = computed(() => {
   if (t === 'write_file') return '允许写入'
   if (t === 'clipboard_write') return '允许写入剪贴板'
   if (t === 'run_command') return '允许执行'
+  if (t === 'permission:path') return '允许路径访问'
   return '允许执行'
 })
 

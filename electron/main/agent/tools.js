@@ -28,6 +28,37 @@ function htmlToText(html) {
     .trim()
 }
 
+// 截图类工具：非视觉模型只给路径/尺寸；视觉模型把缩放后的 PNG 作为多模态结果返回。
+function imageToolResult(result, ctx, label) {
+  const file = result && result.path ? String(result.path) : ''
+  const width = Number(result && result.width) || 0
+  const height = Number(result && result.height) || 0
+  const summary = `${label} ${width}×${height}${file ? `，文件：${file}` : ''}`
+  if (!ctx.supportsVision || !file) return summary
+  try {
+    const electron = require('electron')
+    const nativeImage = ctx.nativeImage || (electron && electron.nativeImage)
+    if (!nativeImage || typeof nativeImage.createFromPath !== 'function') return summary
+    let image = nativeImage.createFromPath(file)
+    if (!image || typeof image.isEmpty !== 'function' || image.isEmpty()) return summary
+    const size = image.getSize()
+    if (size.width > 1280) image = image.resize({ width: 1280 })
+    const dataUrl = `data:image/png;base64,${image.toPNG().toString('base64')}`
+    if (dataUrl.length > 2.5 * 1024 * 1024) {
+      return `${summary}
+（图片过大，未发送给模型；可打开文件查看）`
+    }
+    return {
+      content: [
+        { type: 'text', text: summary },
+        { type: 'image_url', image_url: { url: dataUrl } }
+      ]
+    }
+  } catch {
+    return summary
+  }
+}
+
 function runPowerShell(command, cwd, timeoutMs = 60000, opts = {}) {
   return new Promise((resolve) => {
     const child = execFile(
@@ -261,6 +292,26 @@ function defineTools(ctx) {
           workingDir: ctx.workingDir,
           authorizedDirs: ctx.authorizedDirs
         })
+    },
+    {
+      name: 'request_permission',
+      risk: 'readonly',
+      description:
+        '当工具因路径不在授权目录而被拒绝时，向用户申请一次性/会话/项目级路径访问权限；当前仅支持 kind=path。不要用它绕过计划模式或批量扩权。',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['path'], description: '权限类型，当前仅 path' },
+          path: { type: 'string', description: '需要访问的绝对路径' },
+          reason: { type: 'string', description: '为什么需要该路径（展示给用户）' }
+        },
+        required: ['kind', 'path']
+      },
+      handler: async ({ kind, path: target, reason }) => {
+        if (kind !== 'path') throw new Error('当前仅支持申请路径权限')
+        if (!ctx.requestPathGrant) throw new Error('当前运行不支持权限升级')
+        return ctx.requestPathGrant(target, reason)
+      }
     },
     {
       name: 'grep_files',
@@ -902,14 +953,15 @@ function defineTools(ctx) {
     {
       name: 'browser_screenshot',
       risk: 'readonly',
-      description: '截图当前页面并保存到本地 browser-artifacts，返回文件路径和尺寸',
+      description:
+        '截图当前页面并保存到本地 browser-artifacts；视觉模型会直接看到图片，否则只返回路径和尺寸',
       parameters: {
         type: 'object',
         properties: { tabId: { type: 'string' } }
       },
       handler: async (args = {}) => {
         if (!ctx.browser) throw new Error('当前浏览器实现不支持截图')
-        return ctx.browser.screenshot(args)
+        return imageToolResult(await ctx.browser.screenshot(args), ctx, '浏览器截图')
       }
     },
     {
@@ -1031,9 +1083,10 @@ function defineTools(ctx) {
     {
       name: 'computer_capture',
       risk: 'readonly',
-      description: '截取当前主屏并保存到本地 computer-artifacts，返回路径和尺寸',
+      description:
+        '截取当前主屏并保存到本地 computer-artifacts；视觉模型会直接看到图片，否则只返回路径和尺寸',
       parameters: { type: 'object', properties: {} },
-      handler: async () => ctx.computer.capture()
+      handler: async () => imageToolResult(await ctx.computer.capture(), ctx, '屏幕截图')
     },
     {
       name: 'computer_stop',
@@ -1120,4 +1173,4 @@ function requireMcp(ctx, server) {
   return cfg
 }
 
-module.exports = { defineTools, htmlToText, runPowerShell }
+module.exports = { defineTools, htmlToText, imageToolResult, runPowerShell }

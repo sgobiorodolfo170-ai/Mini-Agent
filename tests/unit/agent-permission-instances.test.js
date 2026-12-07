@@ -233,7 +233,8 @@ function scripted(...turns) {
 const callsOf = (runId, name) => repos.getRunCalls(db, runId).filter((c) => c.tool === name)
 const pendingApproval = () =>
   db.prepare('SELECT * FROM agent_approvals WHERE status=?').get('pending')
-const approve = (allow) => agent.respondConfirm({ requestId: pendingApproval().approval_id, allow })
+const approve = (allow, scope = 'once') =>
+  agent.respondConfirm({ requestId: pendingApproval().approval_id, allow, scope })
 
 beforeEach(() => {
   originalElectron = require.cache[electronPath].exports
@@ -340,6 +341,57 @@ describe('B. 命令策略', () => {
     expect(call.confirmed_by).toBe('policy:deny-status')
     expect(call.policy_decision).toBe('forbidden')
     expect(call.error).toContain('测试禁止')
+  }, 20000)
+})
+
+describe('B. 路径权限升级', () => {
+  it('写入被拒后可申请一次性路径权限，批准后同一 Run 内重试成功', async () => {
+    const cid = seedConversation('autonomous')
+    const target = path.join(outsideDir, 'granted.txt')
+    scripted(
+      response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }),
+      response({
+        tool_calls: [
+          tool('request_permission', {
+            kind: 'path',
+            path: outsideDir,
+            reason: '导出目录不在授权范围'
+          })
+        ]
+      }),
+      response({ tool_calls: [tool('write_file', { path: target, content: 'x' })] }),
+      response({ content: '完成。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '写导出目录',
+      permission: 'autonomous'
+    })
+    await waitPending('permission:path')
+    expect(approve(true, 'session')).toBe(true)
+    await waitDone(run.runId)
+
+    const writes = callsOf(run.runId, 'write_file')
+    expect(writes).toHaveLength(2)
+    expect(writes[0].error).toContain('授权目录')
+    expect(writes[1].error).toBeNull()
+    expect(fs.readFileSync(target, 'utf8')).toBe('x')
+    expect(callsOf(run.runId, 'request_permission')[0].error).toBeNull()
+
+    // 同一会话的后续 Run 直接继承 session 作用域路径授权，不再弹卡。
+    scripted(
+      response({ tool_calls: [tool('write_file', { path: target, content: 'y' })] }),
+      response({ content: '完成。' })
+    )
+    const run2 = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '再次写导出目录',
+      permission: 'autonomous'
+    })
+    await waitDone(run2.runId)
+    expect(pendingApproval()).toBeUndefined()
+    expect(callsOf(run2.runId, 'write_file')[0].error).toBeNull()
+    expect(fs.readFileSync(target, 'utf8')).toBe('y')
   }, 20000)
 })
 
