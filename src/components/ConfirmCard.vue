@@ -1,11 +1,15 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import UiDialog from './UiDialog.vue'
 import UiIcon from './UiIcon.vue'
 import { useAgentStore } from '../stores/agent'
 
 const agent = useAgentStore()
 const card = computed(() => agent.confirms[0] || null)
+const scope = ref('once')
+watch(card, () => {
+  scope.value = 'once'
+})
 
 const riskText = { routine: '常规变更', side_effect: '副作用', destructive: '破坏性' }
 const riskCls = {
@@ -25,7 +29,7 @@ const allowLabel = computed(() => {
 })
 
 function allow() {
-  agent.respond(card.value.requestId, true)
+  agent.respond(card.value.requestId, true, scope.value)
 }
 function deny() {
   agent.respond(card.value.requestId, false)
@@ -52,6 +56,20 @@ function deny() {
         </span>
       </div>
       <div class="text-sm text-ink-primary">{{ card.summary }}</div>
+      <label class="block text-xs">
+        <span class="field-label !text-xs">批准作用域</span>
+        <select v-model="scope" class="field-input !h-8 text-xs" data-testid="approval-scope">
+          <option value="once">仅本次</option>
+          <option value="session">本会话内相同操作</option>
+          <option value="project" :disabled="!card.projectId">本项目内相同操作</option>
+          <option v-if="card.policyRuleId" value="rule">
+            按策略规则（{{ card.policyRuleId }}）
+          </option>
+        </select>
+        <span class="field-help !mt-1">
+          只有“仅本次”不产生复用；其他作用域可在审计中查看，撤销入口随审批记录保留。
+        </span>
+      </label>
       <details class="text-xs">
         <summary class="cursor-pointer text-ink-muted select-none">参数详情</summary>
         <pre class="mt-1.5 p-2 rounded-lg bg-subtle overflow-x-auto max-h-40 font-code text-xs">{{

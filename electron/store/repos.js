@@ -1076,12 +1076,16 @@ function logToolCall(
     error,
     durationMs,
     callId = null,
-    sandbox = 0
+    sandbox = 0,
+    policyRuleId = null,
+    policyDecision = null,
+    parseStatus = null
   }
 ) {
   db.prepare(
     `INSERT INTO agent_tool_calls(run_id, step, tool, args, risk_level, confirmed_by, call_id,
-     result, error, duration_ms, sandbox, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`
+     result, error, duration_ms, sandbox, at, policy_rule_id, policy_decision, parse_status)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     runId,
     step,
@@ -1094,20 +1098,51 @@ function logToolCall(
     error || null,
     durationMs ?? null,
     sandbox ? 1 : 0,
-    now()
+    now(),
+    policyRuleId,
+    policyDecision,
+    parseStatus
   )
 }
 
 // 工具执行台账：执行前写 started，完成后写 done/failed。
 // 重启恢复时 started/unknown 表示副作用结果未知，禁止自动重放。
-function startToolCall(db, { runId, step, tool, args, riskLevel, confirmedBy, callId = null }) {
+function startToolCall(
+  db,
+  {
+    runId,
+    step,
+    tool,
+    args,
+    riskLevel,
+    confirmedBy,
+    policyRuleId = null,
+    policyDecision = null,
+    parseStatus = null,
+    callId = null
+  }
+) {
   const at = now()
   const info = db
     .prepare(
       `INSERT INTO agent_tool_calls(run_id, step, tool, args, risk_level, confirmed_by, call_id,
-       status, started_at, at) VALUES(?,?,?,?,?,?,?,'started',?,?)`
+       status, started_at, at, policy_rule_id, policy_decision, parse_status)
+       VALUES(?,?,?,?,?,?,?,'started',?,?,?,?,?)`
     )
-    .run(runId, step, tool, JSON.stringify(args || {}), riskLevel, confirmedBy, callId, at, at)
+    .run(
+      runId,
+      step,
+      tool,
+      JSON.stringify(args || {}),
+      riskLevel,
+      confirmedBy,
+      callId,
+      at,
+      at,
+      policyRuleId,
+      policyDecision,
+      parseStatus
+    )
   return Number(info.lastInsertRowid)
 }
 

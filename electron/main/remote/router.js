@@ -99,7 +99,8 @@ class RemoteCommandRouter {
           decision: p.decision,
           actor: `remote:${auth.deviceId}`,
           deviceId: auth.deviceId,
-          expectedVersion: p.expectedVersion || c.expected_version
+          expectedVersion: p.expectedVersion || c.expected_version,
+          scope: p.scope || 'once'
         })
       }
     }

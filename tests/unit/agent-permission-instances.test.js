@@ -279,6 +279,70 @@ const waitDone = (runId) =>
 const waitPending = (name) =>
   expect.poll(() => pendingApproval()?.tool, { timeout: 15000 }).toBe(name)
 
+describe('B. 命令策略', () => {
+  it('用户 allow 规则在自主模式下免确认，并落策略审计字段', async () => {
+    repos.setSetting(
+      db,
+      'agentExecPolicy',
+      JSON.stringify({
+        rules: [{ id: 'allow-status', match: ['git', 'status'], decision: 'allow' }]
+      })
+    )
+    const cid = seedConversation('autonomous')
+    scripted(
+      response({ tool_calls: [tool('run_command', { command: 'git status' })] }),
+      response({ content: '完成。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '查看状态',
+      permission: 'autonomous'
+    })
+    await waitDone(run.runId)
+
+    expect(pendingApproval()).toBeUndefined()
+    const call = callsOf(run.runId, 'run_command')[0]
+    expect(call.confirmed_by).toBe('permission:autonomous')
+    expect(call.policy_rule_id).toBe('allow-status')
+    expect(call.policy_decision).toBe('allow')
+    expect(call.parse_status).toBe('ok')
+  }, 20000)
+
+  it('forbidden 规则直接拒绝，不执行也不弹卡', async () => {
+    repos.setSetting(
+      db,
+      'agentExecPolicy',
+      JSON.stringify({
+        rules: [
+          {
+            id: 'deny-status',
+            match: ['git', 'status'],
+            decision: 'forbidden',
+            justification: '测试禁止'
+          }
+        ]
+      })
+    )
+    const cid = seedConversation('full')
+    scripted(
+      response({ tool_calls: [tool('run_command', { command: 'git status' })] }),
+      response({ content: '收到。' })
+    )
+    const run = await agent.startAgentRun({
+      conversationId: cid,
+      goal: '查看状态',
+      permission: 'full'
+    })
+    await waitDone(run.runId)
+
+    expect(pendingApproval()).toBeUndefined()
+    const call = callsOf(run.runId, 'run_command')[0]
+    expect(call.confirmed_by).toBe('policy:deny-status')
+    expect(call.policy_decision).toBe('forbidden')
+    expect(call.error).toContain('测试禁止')
+  }, 20000)
+})
+
 describe('B. 计划模式', () => {
   it('只读工具直接执行，随后写入被硬拒绝并落 permission:plan 审计', async () => {
     fs.writeFileSync(path.join(workDir, 'notes.txt'), 'hello', 'utf8')

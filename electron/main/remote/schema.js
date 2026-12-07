@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS agent_approvals (
   risk_level TEXT NOT NULL,
   status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','expired','cancelled','superseded')),
   version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-  decided_by TEXT, decided_at INTEGER, decision_reason TEXT
+  decided_by TEXT, decided_at INTEGER, decision_reason TEXT,
+  scope TEXT NOT NULL DEFAULT 'once', scope_key TEXT, project_id TEXT, revoked_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS remote_run_controls (
   run_id TEXT PRIMARY KEY,

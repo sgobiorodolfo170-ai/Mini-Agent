@@ -36,6 +36,12 @@ const mcpDiagnostics = ref([])
 const mcpValidationError = ref('')
 let mcpSaveSequence = 0
 const hooksJson = ref('[]')
+const execPolicyJson = ref('')
+const execPolicyError = ref('')
+const approvalScopes = ref([])
+const approvalScopeError = ref('')
+const approvalScopeBusy = ref('')
+const approvalScopeLabel = { session: '本会话', project: '本项目', rule: '策略规则' }
 const hookStages = ref(['session.send', 'run.start', 'run.end', 'tool.before', 'tool.after'])
 const hookActions = ref(['notify', 'log', 'block'])
 const hooksError = ref('')
@@ -84,6 +90,8 @@ async function syncFromStore() {
   kbEmbedCpuLevel.value = ['low', 'mid', 'high'].includes(String(settings.settings.kbEmbedCpuLevel))
     ? String(settings.settings.kbEmbedCpuLevel)
     : 'low'
+  execPolicyJson.value = settings.settings.agentExecPolicy || ''
+  loadApprovalScopes()
   syncHooks()
   try {
     const result = await validateMcpConfiguration(raw)
@@ -108,6 +116,59 @@ async function syncHooks() {
     }
   } catch {
     hooksJson.value = '[]'
+  }
+}
+
+function formatScopeExpiry(ts) {
+  return new Date(Number(ts) || 0).toLocaleString()
+}
+
+async function loadApprovalScopes() {
+  try {
+    approvalScopes.value =
+      window.api.agent && window.api.agent.approvalScopes
+        ? await window.api.agent.approvalScopes()
+        : []
+    approvalScopeError.value = ''
+  } catch (e) {
+    approvalScopeError.value = String((e && e.message) || e)
+  }
+}
+
+async function revokeApprovalScope(approvalId) {
+  if (!approvalId || approvalScopeBusy.value) return
+  approvalScopeBusy.value = approvalId
+  try {
+    await window.api.agent.revokeApproval(approvalId)
+    await loadApprovalScopes()
+    ui.toast('已撤销该审批作用域')
+  } catch (e) {
+    approvalScopeError.value = String((e && e.message) || e)
+    ui.toast('撤销失败：' + approvalScopeError.value, 'error')
+  } finally {
+    approvalScopeBusy.value = ''
+  }
+}
+
+async function saveExecPolicy() {
+  const raw = execPolicyJson.value.trim()
+  if (!raw) {
+    execPolicyError.value = ''
+    await settings.set('agentExecPolicy', null)
+    return
+  }
+  try {
+    JSON.parse(raw)
+    const errors =
+      window.api.agent && window.api.agent.validatePolicy
+        ? await window.api.agent.validatePolicy(raw)
+        : []
+    if (errors.length) throw new Error(errors.slice(0, 3).join('；'))
+    await settings.set('agentExecPolicy', raw)
+    execPolicyError.value = ''
+  } catch (e) {
+    execPolicyError.value = String((e && e.message) || e)
+    ui.toast('命令策略保存失败：' + execPolicyError.value, 'error')
   }
 }
 
@@ -1599,6 +1660,62 @@ async function openLogFolder() {
                   >{{ mcpValidationError }}</span
                 >
               </label>
+              <label class="block max-w-2xl">
+                <span class="field-label">命令策略（JSON，可选）</span>
+                <textarea
+                  v-model="execPolicyJson"
+                  rows="5"
+                  data-testid="exec-policy-json"
+                  placeholder='例如: {"rules":[{"id":"allow-git-status","match":["git","status"],"decision":"allow","justification":"只读查询"}]}'
+                  class="field-input font-mono text-xs"
+                  @change="saveExecPolicy"
+                ></textarea>
+                <span class="field-help mt-1 block">
+                  规则按 argv 前缀匹配；decision 取 allow / prompt / forbidden。allow
+                  只在已有可执行档位内免确认，forbidden 与 destructive 仍受四档权限约束。
+                  解析失败时回退正则黑名单。
+                </span>
+                <span
+                  v-if="execPolicyError"
+                  class="field-help mt-1 block text-bad-ink"
+                  role="alert"
+                  >{{ execPolicyError }}</span
+                >
+              </label>
+              <div class="max-w-2xl rounded-lg border border-line-subtle bg-panel p-3">
+                <div class="flex items-center justify-between gap-3">
+                  <span class="field-label">已批准作用域</span>
+                  <button class="btn-secondary !h-7 !px-2 text-xs" @click="loadApprovalScopes">
+                    刷新
+                  </button>
+                </div>
+                <p v-if="!approvalScopes.length" class="field-help mt-1">暂无已批准作用域。</p>
+                <ul v-else class="mt-2 space-y-2 text-xs">
+                  <li
+                    v-for="s in approvalScopes"
+                    :key="s.approval_id"
+                    class="flex items-center justify-between gap-3 rounded border border-line-subtle px-2 py-1.5"
+                  >
+                    <span class="min-w-0">
+                      <code class="font-code text-brand-ink">{{ s.tool }}</code>
+                      <span class="text-ink-muted">
+                        · {{ approvalScopeLabel[s.scope] || s.scope }} · 到期
+                        {{ formatScopeExpiry(s.expires_at) }}
+                      </span>
+                    </span>
+                    <button
+                      class="btn-secondary !h-7 !px-2 text-xs"
+                      :disabled="approvalScopeBusy === s.approval_id"
+                      @click="revokeApprovalScope(s.approval_id)"
+                    >
+                      撤销
+                    </button>
+                  </li>
+                </ul>
+                <span v-if="approvalScopeError" class="field-help mt-1 block text-bad-ink">{{
+                  approvalScopeError
+                }}</span>
+              </div>
               <label class="block max-w-2xl">
                 <span class="field-label">生命周期钩子（JSON 数组，可选）</span>
                 <textarea

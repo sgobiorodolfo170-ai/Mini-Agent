@@ -37,6 +37,8 @@ const { decryptSecret } = require('../../store/keys')
 const { broadcast } = require('../notify')
 const { defineTools } = require('./tools')
 const { escalateRisk, redactToolArgs, isNetworkOnlyCommand } = require('./guard')
+const { parsePowerShell } = require('./command-parser')
+const { loadPolicy, evaluateParsed } = require('./command-policy')
 const sandboxExecutor = require('./sandbox/executor')
 const { runAgentLoop } = require('./loop')
 const {
@@ -1408,6 +1410,16 @@ async function doAgentRun({
   const settings = inherited || repos.getAllSettings(db)
   const conv = repos.getConversation(db, conversationId)
   const params = resolveAgentParams(settings, conv, provider, model)
+  const commandPolicy = loadPolicy(settings.agentExecPolicy)
+  if (commandPolicy.errors.length) {
+    try {
+      runtimeLog.getRuntimeLog().log('warn', 'agent.policy', '命令策略无效，使用默认规则', {
+        errors: commandPolicy.errors.slice(0, 5)
+      })
+    } catch {
+      // 运行日志不可用不影响任务
+    }
+  }
   const modelInfo = modelParams(provider, model)
   const contextChars = contextCharsForModel(modelInfo, params.maxChars)
   if (!supportsTools(modelInfo)) {
@@ -1865,6 +1877,56 @@ async function doAgentRun({
   }
   const decide = async ({ name, args, riskLevel }) => {
     let risk = escalateRisk(name, args, riskLevel, ctx.authorizedDirs)
+    const safeArgs = redactToolArgs(name, args)
+    let policyEval = null
+    let policyForcedPrompt = false
+    // 每条返回路径都要写回 lastDecision，否则日志里的「确认方式」会沿用上一步的旧值
+    const settle = (decision) => {
+      lastDecision = {
+        allowed: !!decision.allowed,
+        confirmedBy: decision.confirmedBy,
+        policyRuleId: policyEval ? policyEval.ruleId : null,
+        policyDecision: policyEval ? policyEval.decision : null,
+        parseStatus: policyEval ? policyEval.parseStatus : null
+      }
+      return decision
+    }
+    if (name === 'run_command') {
+      const parsed = await parsePowerShell(String((args && args.command) || ''))
+      policyEval = evaluateParsed(parsed, commandPolicy)
+      if (policyEval.decision === 'forbidden') {
+        const message = policyEval.justification
+          ? `命令策略禁止：${policyEval.justification}`
+          : '命令策略禁止执行该命令'
+        repos.logToolCall(db, {
+          runId,
+          step: ++callCount,
+          tool: name,
+          args: safeArgs,
+          riskLevel: 'destructive',
+          confirmedBy: `policy:${policyEval.ruleId || 'forbidden'}`,
+          result: null,
+          error: message,
+          durationMs: 0,
+          policyRuleId: policyEval.ruleId,
+          policyDecision: policyEval.decision,
+          parseStatus: policyEval.parseStatus
+        })
+        return settle({
+          allowed: false,
+          confirmedBy: `policy:${policyEval.ruleId || 'forbidden'}`,
+          denyMessage: message
+        })
+      }
+      if (policyEval.encoded) risk = 'destructive'
+      else if (policyEval.decision === 'prompt') {
+        risk = 'destructive'
+        policyForcedPrompt = true
+      } else if (policyEval.decision === 'allow' && risk !== 'destructive') {
+        // allow 只在已有可执行档位内免确认；destructive 仍保持逐次确认。
+        risk = 'routine'
+      }
+    }
     // 阶段 1/2 fail closed：命令沙箱已启用但不可用（未安装/组件缺失/账号被删）时，
     // run_command 一律升到 destructive（逐次确认）——绝不在「期望沙箱」的状态下
     // 静默以当前用户权限自动放行（引入方案 §3.5）。
@@ -1886,17 +1948,13 @@ async function doAgentRun({
       isNetworkOnlyCommand((args && args.command) || '', ctx.authorizedDirs)
     ) {
       ctx.commandRoute = 'net'
-      if (sandboxExecutor.isUsable('net') && risk === 'destructive') risk = 'side_effect'
+      if (sandboxExecutor.isUsable('net') && risk === 'destructive' && !policyForcedPrompt) {
+        risk = 'side_effect'
+      }
     }
-    const safeArgs = redactToolArgs(name, args)
     if (name === 'run_plan_confirm') {
       const plan = planService.getPlan(db, args.planId)
       if (plan) safeArgs.plan = plan.tasks
-    }
-    // 每条返回路径都要写回 lastDecision，否则日志里的「确认方式」会沿用上一步的旧值
-    const settle = (decision) => {
-      lastDecision = { allowed: !!decision.allowed, confirmedBy: decision.confirmedBy }
-      return decision
     }
     // tool.before 钩子：只能更严格（把允许改成拒绝），不能把需要确认的调用放行
     const gate = applyHooks(
@@ -1957,9 +2015,13 @@ async function doAgentRun({
     const decision = await getControlRuntime(db).approvals.decide({
       runId,
       conversationId,
+      projectId: conv && conv.projectId ? conv.projectId : null,
       name,
       args: safeArgs,
-      riskLevel: risk
+      scopeArgs: args,
+      riskLevel: risk,
+      scopeKey: policyEval && policyEval.ruleId ? `rule:${policyEval.ruleId}` : null,
+      policyRuleId: policyEval ? policyEval.ruleId : null
     })
     return settle({
       allowed: !!decision.allowed,
@@ -2020,6 +2082,9 @@ async function doAgentRun({
       args: redactToolArgs(tool.name, args),
       riskLevel: tool.risk,
       confirmedBy: lastDecision.confirmedBy,
+      policyRuleId: lastDecision.policyRuleId || null,
+      policyDecision: lastDecision.policyDecision || null,
+      parseStatus: lastDecision.parseStatus || null,
       callId
     })
     try {
@@ -2265,11 +2330,12 @@ async function doAgentRun({
   )
 }
 
-function respondConfirm({ requestId, allow }) {
+function respondConfirm({ requestId, allow, scope }) {
   return getControlRuntime(dbm.get()).approvals.respond({
     approvalId: requestId,
     decision: allow ? 'approved' : 'rejected',
-    actor: 'desktop'
+    actor: 'desktop',
+    scope: scope || 'once'
   }).ok
 }
 

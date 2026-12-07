@@ -603,6 +603,11 @@ function registerIpc(ctx) {
     })
   )
   h('agent:respond', (o) => agent.respondConfirm(o))
+  h('agent:policy:validate', (raw) => require('./agent/command-policy').loadPolicy(raw).errors)
+  h('agent:approvals:scopes', () => agent.getApprovalService().listScopes())
+  h('agent:approvals:revoke', (approvalId) =>
+    agent.getApprovalService().revoke(approvalId, 'desktop')
+  )
   h('agent:acceptance:decide', (o) => agent.decideAcceptance(o))
   h('agent:runs', () => repos.listRuns(dbm.get(), 50))
   h('agent:todo', (conversationId) => repos.getConversationTodo(dbm.get(), conversationId))

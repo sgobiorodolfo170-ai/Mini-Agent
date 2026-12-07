@@ -3,7 +3,7 @@ const path = require('path')
 
 const { RUN_SCHEMA, recoverRuns } = require('./run-storage')
 const { LEGACY_PERMISSION_MODES } = require('../main/agent/permission')
-const SCHEMA_VERSION = 24
+const SCHEMA_VERSION = 25
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -155,7 +155,10 @@ CREATE TABLE IF NOT EXISTS agent_tool_calls (
   result TEXT,
   error TEXT,
   duration_ms INTEGER,
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  policy_rule_id TEXT,
+  policy_decision TEXT,
+  parse_status TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, seq);
 CREATE INDEX IF NOT EXISTS idx_chunks_doc ON kb_chunks(document_id);
@@ -645,6 +648,32 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
       transaction(db, () => {
         if (!columnExists(db, 'sync_conflicts', 'reason')) {
           db.exec('ALTER TABLE sync_conflicts ADD COLUMN reason TEXT')
+        }
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+    if (current < 25) {
+      // v25：命令策略审计字段 + 审批作用域。旧审批按 once 处理。
+      const { transaction } = require('../main/remote/protocol')
+      transaction(db, () => {
+        for (const [name, type] of Object.entries({
+          policy_rule_id: 'TEXT',
+          policy_decision: 'TEXT',
+          parse_status: 'TEXT'
+        })) {
+          if (!columnExists(db, 'agent_tool_calls', name)) {
+            db.exec(`ALTER TABLE agent_tool_calls ADD COLUMN ${name} ${type}`)
+          }
+        }
+        for (const [name, definition] of Object.entries({
+          scope: "TEXT NOT NULL DEFAULT 'once'",
+          scope_key: 'TEXT',
+          project_id: 'TEXT',
+          revoked_at: 'INTEGER'
+        })) {
+          if (!columnExists(db, 'agent_approvals', name)) {
+            db.exec(`ALTER TABLE agent_approvals ADD COLUMN ${name} ${definition}`)
+          }
         }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })

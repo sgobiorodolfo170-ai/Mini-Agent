@@ -103,7 +103,8 @@ describe('agent store', () => {
     await s.respond('q1', true)
     expect(window.api.agent.respond).toHaveBeenCalledWith({
       requestId: 'q1',
-      allow: true
+      allow: true,
+      scope: 'once'
     })
     expect(s.confirms.map((c) => c.requestId)).toEqual(['q2'])
   })

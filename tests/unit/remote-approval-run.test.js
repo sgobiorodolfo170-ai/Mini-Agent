@@ -63,6 +63,170 @@ describe('持久化审批服务', () => {
     expect(result.allowed).toBe(false)
   })
 
+  it('session 作用域批准后，同一会话相同命令免确认', async () => {
+    const args = { path: 'session.txt', content: 'x' }
+    const p1 = approvals.decide({
+      runId: run.id,
+      conversationId: conv.id,
+      name: 'write_file',
+      args,
+      riskLevel: 'side_effect'
+    })
+    const pending = db.prepare("SELECT * FROM agent_approvals WHERE status='pending'").get()
+    approvals.respond({
+      approvalId: pending.approval_id,
+      decision: 'approved',
+      actor: 'desktop',
+      scope: 'session'
+    })
+    expect((await p1).allowed).toBe(true)
+
+    const r2 = await approvals.decide({
+      runId: run.id,
+      conversationId: conv.id,
+      name: 'write_file',
+      args,
+      riskLevel: 'side_effect'
+    })
+    expect(r2).toMatchObject({ allowed: true, scope: 'session', remember: true })
+    expect(
+      db.prepare("SELECT COUNT(*) AS c FROM agent_approvals WHERE status='pending'").get().c
+    ).toBe(0)
+  })
+
+  it('撤销作用域后恢复逐次确认', async () => {
+    const args = { path: 'revoked.txt', content: 'x' }
+    const p1 = approvals.decide({
+      runId: run.id,
+      conversationId: conv.id,
+      name: 'write_file',
+      args,
+      riskLevel: 'side_effect'
+    })
+    const pending = db.prepare("SELECT * FROM agent_approvals WHERE status='pending'").get()
+    approvals.respond({
+      approvalId: pending.approval_id,
+      decision: 'approved',
+      actor: 'desktop',
+      scope: 'session'
+    })
+    await p1
+    const scopes = approvals.listScopes()
+    expect(scopes).toHaveLength(1)
+    expect(approvals.revoke(scopes[0].approval_id, 'desktop').ok).toBe(true)
+
+    const p2 = approvals.decide({
+      runId: run.id,
+      conversationId: conv.id,
+      name: 'write_file',
+      args,
+      riskLevel: 'side_effect'
+    })
+    const next = db.prepare("SELECT * FROM agent_approvals WHERE status='pending'").get()
+    expect(next.approval_id).not.toBe(pending.approval_id)
+    approvals.respond({ approvalId: next.approval_id, decision: 'rejected', actor: 'desktop' })
+    expect((await p2).allowed).toBe(false)
+  })
+
+  it('once 作用域批准后不会复用', async () => {
+    const args = { path: 'once.txt', content: 'x' }
+    const p1 = approvals.decide({
+      runId: run.id,
+      conversationId: conv.id,
+      name: 'write_file',
+      args,
+      riskLevel: 'side_effect'
+    })
+    const first = db.prepare("SELECT * FROM agent_approvals WHERE status='pending'").get()
+    approvals.respond({
+      approvalId: first.approval_id,
+      decision: 'approved',
+      actor: 'desktop',
+      scope: 'once'
+    })
+    expect((await p1).allowed).toBe(true)
+
+    const p2 = approvals.decide({
+      runId: run.id,
+      conversationId: conv.id,
+      name: 'write_file',
+      args,
+      riskLevel: 'side_effect'
+    })
+    const second = db.prepare("SELECT * FROM agent_approvals WHERE status='pending'").get()
+    expect(second.approval_id).not.toBe(first.approval_id)
+    approvals.respond({ approvalId: second.approval_id, decision: 'rejected', actor: 'desktop' })
+    expect((await p2).allowed).toBe(false)
+  })
+
+  it('project 作用域在同一项目的其他会话复用', async () => {
+    const project = repos.createProject(db, { name: '项目', path: 'C:/project' })
+    repos.updateConversation(db, conv.id, { projectId: project.id })
+    const other = repos.createConversation(db, { title: '同项目', projectId: project.id })
+    const args = { path: 'project.txt', content: 'x' }
+
+    const p1 = approvals.decide({
+      runId: run.id,
+      conversationId: conv.id,
+      projectId: project.id,
+      name: 'write_file',
+      args,
+      riskLevel: 'side_effect'
+    })
+    const pending = db.prepare("SELECT * FROM agent_approvals WHERE status='pending'").get()
+    approvals.respond({
+      approvalId: pending.approval_id,
+      decision: 'approved',
+      actor: 'desktop',
+      scope: 'project'
+    })
+    expect((await p1).allowed).toBe(true)
+
+    const r2 = await approvals.decide({
+      runId: run.id,
+      conversationId: other.id,
+      projectId: project.id,
+      name: 'write_file',
+      args,
+      riskLevel: 'side_effect'
+    })
+    expect(r2).toMatchObject({ allowed: true, scope: 'project' })
+  })
+
+  it('rule 作用域只对带规则键的审批开放并复用', async () => {
+    const args = { command: 'git status' }
+    const p1 = approvals.decide({
+      runId: run.id,
+      conversationId: conv.id,
+      name: 'run_command',
+      args,
+      riskLevel: 'destructive',
+      scopeKey: 'rule:allow-status',
+      policyRuleId: 'allow-status'
+    })
+    const pending = db.prepare("SELECT * FROM agent_approvals WHERE status='pending'").get()
+    expect(() =>
+      approvals.respond({
+        approvalId: pending.approval_id,
+        decision: 'approved',
+        actor: 'desktop',
+        scope: 'rule'
+      })
+    ).not.toThrow()
+    expect((await p1).allowed).toBe(true)
+
+    const r2 = await approvals.decide({
+      runId: run.id,
+      conversationId: conv.id,
+      name: 'run_command',
+      args,
+      riskLevel: 'destructive',
+      scopeKey: 'rule:allow-status',
+      policyRuleId: 'allow-status'
+    })
+    expect(r2).toMatchObject({ allowed: true, scope: 'rule' })
+  })
+
   it('参数摘要在批准后变化时置 superseded', async () => {
     const p = approvals.decide({
       runId: run.id,
