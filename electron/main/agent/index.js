@@ -43,6 +43,8 @@ const {
   renderDroppedTranscript,
   withContextSummary
 } = require('./context')
+const { buildSystemMessage } = require('./prompt')
+const { loadProjectInstructions } = require('./project-instructions')
 const { readMemoryFile } = require('./memory')
 const { parseMcpServersDetailed } = require('./mcp-client')
 const runtimeLog = require('../runtime-log')
@@ -1618,29 +1620,31 @@ async function doAgentRun({
     : knowledgeResult.warnings.length
       ? `\n\n知识库暂不可用：${knowledgeResult.warnings.join('；')}。可继续使用文件工具完成目标。`
       : ''
-  const clusterNote = state.cluster
-    ? '\n\n当前已开启 Agent 集群：遇到可拆分的独立子任务时，先调用 run_plan 创建计划草稿，向用户展示目标、依赖、权限和工作区策略，得到明确确认后再调用 run_plan_confirm。单个临时子任务可使用 spawn_agent 或 run_dispatch；完整移交使用 run_transfer。'
-    : ''
-  const permissionNote =
-    state.permission === 'plan'
-      ? '\n\n当前权限为计划模式：只读分析与读取文件可直接执行。请先输出简明实施计划（目标、步骤、涉及文件、风险），然后结束本轮并等待用户确认；写文件、改文件、执行命令等会产生副作用的操作在本模式下会被直接拒绝，不要尝试调用。需要实际执行时，请提示用户在输入区切换到变更前确认、自主模式或完全访问。'
-      : state.permission === 'confirm'
-        ? '\n\n当前权限为变更前确认：读取与分析可直接执行；每次修改文件或产生副作用的操作都必须请求用户确认，不得批量绕过。'
-        : state.permission === 'full'
-          ? '\n\n当前权限为完全访问：常规操作与命令直接执行；破坏性命令、联网或写入授权目录之外的命令及集群计划确认会逐次请求用户确认。工作区不是安全沙箱，命令以当前 Windows 用户权限运行，并须严格遵守授权目录限制。'
-          : '\n\n当前权限为自主模式：授权目录内的文件读写、保存长期记忆与任务编排可直接执行；执行命令、调用外部工具（MCP、电脑操作、内置浏览器、打开链接、剪贴板）及破坏性操作会请求用户确认。'
+  let projectInstructions = ''
+  try {
+    const instructionRoot = resolveProjectPath(db, conversationId) || ctx.workingDir
+    projectInstructions = loadProjectInstructions({
+      root: instructionRoot,
+      cwd: ctx.workingDir,
+      authorizedDirs
+    }).text
+  } catch {
+    // 项目指令只是增强，读取失败不阻断任务。
+    projectInstructions = ''
+  }
   const systemMessage = {
     role: 'system',
-    content:
-      '你是运行在用户 Windows 桌面上的 Agent。谨慎使用工具完成目标；写文件和执行命令前先用一句话说明计划。基于工具返回结果作答，不要臆造。' +
-      `\n当前工作目录：${ctx.workingDir}` +
-      (worktreePath ? '（本次任务使用独立 Git 工作区）' : '') +
-      (state.parentRunId ? '\n你是被主 Agent 派出的子 Agent，请根据独立目标完成任务。' : '') +
-      (spec.systemPrompt ? '\n' + spec.systemPrompt : '') +
-      permissionNote +
-      clusterNote +
-      knowledgeNote +
-      (memoryText ? `\n\n以下是你的长期记忆（供参考，可按需更新）:\n${memoryText}` : '')
+    content: buildSystemMessage({
+      workingDir: ctx.workingDir,
+      worktree: !!worktreePath,
+      childAgent: !!state.parentRunId,
+      systemPrompt: spec.systemPrompt || '',
+      permission: state.permission,
+      cluster: state.cluster,
+      knowledgeNote,
+      projectInstructions,
+      memoryText
+    })
   }
   const baseMessages = [
     systemMessage,
