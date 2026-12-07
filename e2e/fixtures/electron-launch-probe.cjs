@@ -51,7 +51,9 @@ const extraArgs = (process.env.MINIAGENT_E2E_ELECTRON_ARGS || '')
     let dirs = '(missing)'
     try {
       dirs = fs.readdirSync(userData).join(',') || '(empty)'
-    } catch {}
+    } catch {
+      // 目录还没建好是正常现象，保持占位文本
+    }
     console.log(
       `[S ping +${Date.now() - t0}ms] alive=${child.exitCode === null} userData=[${dirs}]`
     )

@@ -77,7 +77,19 @@ class RemoteControlManager {
     this.events.authService = this.auth
     globalThis.__miniagentRemoteEvents = this.events
     this.router = new RemoteCommandRouter({ db, auth: this.auth, events: this.events })
-    this.sync = createSyncService({ db, authService: this.auth })
+    this.sync = createSyncService({
+      db,
+      authService: this.auth,
+      // 同步写入画布后要通知渲染层重载；不接这条线的话远端改动不会出现在界面里。
+      // 只走 IPC 广播，不要顺带调 this.changed()——那是"远程状态变了"的推送，语义不同。
+      notify: (channel, payload) => {
+        try {
+          require('../notify').broadcast(channel, payload)
+        } catch {
+          // 主窗口还没就绪时广播失败不该影响同步本身
+        }
+      }
+    })
     this.state = {
       status: 'stopped',
       host: null,

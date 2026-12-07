@@ -1,4 +1,3 @@
-/* global window, document, localStorage, sessionStorage, Event, URL */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { closeApp, launchApp, setupProviderAndKey, unexpectedErrors } from './helpers'
 import {

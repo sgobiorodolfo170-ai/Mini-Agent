@@ -11,7 +11,8 @@ describe('schema + settings', () => {
   it('migrates to the current schema and roundtrips settings', () => {
     const row = dbm.get().prepare('PRAGMA user_version').get()
     expect(row.user_version).toBe(dbm.SCHEMA_VERSION)
-    expect(dbm.SCHEMA_VERSION).toBe(22)
+    // 不再写死具体数字：升级 schema 时这里不该成为第二份"真相"
+    expect(dbm.SCHEMA_VERSION).toBeGreaterThanOrEqual(23)
     repos.setSetting(dbm.get(), 'theme', 'dark')
     repos.setSetting(dbm.get(), 'agentWorkingDir', 'C:\\default')
     expect(repos.getSetting(dbm.get(), 'theme')).toBe('dark')

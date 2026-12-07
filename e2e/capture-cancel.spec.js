@@ -41,7 +41,7 @@ async function captureGone(app) {
 
 // 在主进程里向遮罩窗口发送真实输入事件，避免依赖 Playwright 的页面句柄
 async function pressInCapture(app, key) {
-  await app.evaluate(({ BrowserWindow, screen }, k) => {
+  await app.evaluate(({ BrowserWindow }, k) => {
     const win = BrowserWindow.getAllWindows().find((w) =>
       (w.webContents.getURL() || '').includes('entries/screen-capture')
     )

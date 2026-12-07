@@ -29,7 +29,12 @@ const USER_AGENT =
 
 // 内部页面标签：不创建 WebContentsView，由渲染层在标签内容区渲染对应组件
 const INTERNAL_PREFIX = 'miniagent://'
-const INTERNAL_PAGES = { files: '工作区文件', terminal: '终端', side: '临时会话' }
+const INTERNAL_PAGES = {
+  files: '工作区文件',
+  canvas: '设计画布',
+  terminal: '终端',
+  side: '临时会话'
+}
 
 function parseInternalUrl(rawUrl) {
   const value = String(rawUrl || '')

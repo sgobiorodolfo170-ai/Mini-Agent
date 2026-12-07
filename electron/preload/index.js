@@ -1,9 +1,20 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+// IPC 入参一律脱掉响应式代理：contextBridge 无法序列化 Vue 的 Proxy。
+// 用 JSON 往返而不是 structuredClone——后者拒绝 Proxy，而渲染层传进来的多半是 proxy。
+// 代价是丢掉 Date/undefined，但本项目所有 IPC 入参都是 JSON 数据，这个代价可接受。
 const inv = (ch, ...args) =>
   ipcRenderer.invoke(
     ch,
-    ...args.map((a) => (a && typeof a === 'object' ? JSON.parse(JSON.stringify(a)) : a))
+    ...args.map((a) => {
+      if (!a || typeof a !== 'object') return a
+      try {
+        return JSON.parse(JSON.stringify(a))
+      } catch (error) {
+        // 把通道名带进错误里，否则界面上只知道"序列化失败"，不知道该查哪次调用
+        throw new Error(`${ch} 入参无法序列化：${(error && error.message) || error}`)
+      }
+    })
   )
 
 function on(channel, cb) {
@@ -135,6 +146,45 @@ function buildMain() {
       screenshot: (tabId) => inv('browser:screenshot', { tabId }),
       clearData: () => inv('browser:clearData')
     },
+    artifact: {
+      list: () => inv('artifact:list'),
+      create: (o) => inv('artifact:create', o),
+      read: (id) => inv('artifact:read', { id }),
+      set: (o) => inv('artifact:set', o),
+      remove: (id) => inv('artifact:remove', { id }),
+      render: (id) => inv('artifact:render', { id }),
+      thumbnail: (o) => inv('artifact:thumbnail', o),
+      addAsset: (o) => inv('artifact:asset:add', o),
+      listAssets: (id) => inv('artifact:asset:list', { id }),
+      removeAsset: (o) => inv('artifact:asset:remove', o),
+      exportHtml: (o) => inv('artifact:export', { format: 'html', ...o }),
+      importPage: (o) => inv('artifact:import', o)
+    },
+    canvas: {
+      snapshot: (projectId) => inv('canvas:snapshot', { projectId }),
+      apply: (projectId, op) => inv('canvas:op', { projectId, op }),
+      applyMany: (projectId, ops) => inv('canvas:op', { projectId, ops }),
+      undo: (projectId) => inv('canvas:undo', { projectId }),
+      redo: (projectId) => inv('canvas:redo', { projectId }),
+      saveView: (projectId, view) => inv('canvas:view', { projectId, view }),
+      syncFrames: (o) => inv('canvas:frames:sync', o),
+      frameState: (projectId) => inv('canvas:frames:state', { projectId }),
+      captureFrame: (o) => inv('canvas:frames:capture', o),
+      wheelFrame: (o) => inv('canvas:frames:wheel', o),
+      startPreview: (projectId, script) => inv('canvas:preview:start', { projectId, script }),
+      stopPreview: (projectId) => inv('canvas:preview:stop', { projectId }),
+      previewState: (projectId) => inv('canvas:preview:state', { projectId }),
+      addImage: (o) => inv('canvas:image:add', o),
+      readImage: (o) => inv('canvas:image:read', o),
+      reloadFrame: (o) => inv('canvas:frame:reload', o),
+      backFrame: (o) => inv('canvas:frame:back', o),
+      forwardFrame: (o) => inv('canvas:frame:forward', o),
+      pickInFrame: (o) => inv('canvas:frame:pick', o),
+      cancelFramePick: (o) => inv('canvas:frame:pickCancel', o),
+      stack: (projectId, id, position) => inv('canvas:stack', { projectId, id, position }),
+      exportPage: (o) => inv('canvas:export', o),
+      addArtifact: (o) => inv('canvas:addArtifact', o)
+    },
     remote: {
       state: () => inv('remote:state'),
       start: (o) => inv('remote:start', o),
@@ -144,6 +194,14 @@ function buildMain() {
       revokeDevice: (id) => inv('remote:devices:revoke', id),
       audit: () => inv('remote:audit:list'),
       exportCertificate: () => inv('remote:certificate:export')
+    },
+    sync: {
+      conflicts: () => inv('sync:conflicts'),
+      resolve: (o) => inv('sync:conflicts:resolve', o),
+      resolveMany: (o) => inv('sync:conflicts:resolveMany', o),
+      // 冲突原因的单一来源：文案与"能否采用远端"都由主进程定义，
+      // 渲染层不再自己维护一份（见 electron/main/sync/conflict-reasons.js）
+      reasons: require('../main/sync/conflict-reasons').REASONS
     },
     sessions: {
       status: (id) => inv('sessions:status', id),

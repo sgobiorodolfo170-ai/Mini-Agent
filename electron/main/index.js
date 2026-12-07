@@ -18,6 +18,8 @@ const { initUpdater, getUpdater, stopUpdater } = updaterMod
 let forceQuit = false
 let remoteManager = null
 let shutdownPromise = null
+// registerIpc 返回的清理器：画布帧视图 + 本地预览子进程。
+let disposeCanvasResources = null
 
 // E2E test mode: isolated userData dir also acts as the test-mode switch
 // (skips single-instance lock and global hotkey registration).
@@ -253,6 +255,9 @@ if (!gotLock) {
       mobileRoot: isTestMode ? null : undefined
     })
     if (repos.getSetting(db, 'showBall') !== false) windows.createBallWindow()
+    // 测试模式暴露同步服务句柄：E2E 需要走真实 push 入口验证"远端写入 → 界面刷新"，
+    // 直接改库会绕过 applyCanvasChange，测不到广播。生产路径不设这个全局。
+    if (isTestMode) globalThis.__miniagentRemoteSync = remoteManager.sync
 
     tray.createTray({
       onShowMain: () => windows.show('main'),
@@ -261,7 +266,7 @@ if (!gotLock) {
     })
 
     if (!isTestMode) applyHotkeysNow()
-    registerIpc({
+    disposeCanvasResources = registerIpc({
       activateQuick,
       startCapture,
       requestQuit,
@@ -302,6 +307,12 @@ if (!gotLock) {
   })
 
   app.on('before-quit', (event) => {
+    // 画布长驻资源（预览子进程、原生帧视图）先于窗口释放，避免残留进程。
+    try {
+      if (typeof disposeCanvasResources === 'function') disposeCanvasResources()
+    } catch {
+      // 释放失败不阻断退出
+    }
     // 系统关机、外部 app.quit() 都必须走完整回收流程；清理结束后由 requestQuit 统一 app.exit。
     event.preventDefault()
     void requestQuit()

@@ -13,6 +13,16 @@ module.exports = [
     languageOptions: { globals: { ...globals.node } }
   },
   {
+    // e2e 里既有 Node（fs/http）也有浏览器（page.evaluate 里跑的代码）
+    files: ['e2e/**/*.js', 'e2e/**/*.mjs'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } }
+  },
+  {
+    // CommonJS 探针脚本
+    files: ['e2e/**/*.cjs'],
+    languageOptions: { globals: { ...globals.node }, sourceType: 'commonjs' }
+  },
+  {
     // jsdom 环境的 store 单测会直接使用 window/document
     files: ['tests/unit/stores/**/*.js'],
     languageOptions: { globals: { ...globals.browser } }

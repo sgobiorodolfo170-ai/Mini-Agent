@@ -7,6 +7,7 @@ import BrowserInspectorPanel from '../components/browser/BrowserInspectorPanel.v
 import DeviceToolbar from '../components/browser/DeviceToolbar.vue'
 import UiIcon from '../components/UiIcon.vue'
 import FilesView from './FilesView.vue'
+import DesignCanvasView from './DesignCanvasView.vue'
 import TerminalView from './TerminalView.vue'
 import SideTaskView from './SideTaskView.vue'
 
@@ -180,6 +181,7 @@ async function submitAddress() {
 // 内部页面：借用独立标签页承载工作区工具
 const INTERNAL_PAGES = {
   files: 'miniagent://files',
+  canvas: 'miniagent://canvas',
   terminal: 'miniagent://terminal',
   side: 'miniagent://side'
 }
@@ -770,6 +772,24 @@ onBeforeUnmount(async () => {
 
                   <button
                     class="w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl border border-line-subtle bg-surface text-left transition-colors hover:bg-subtle"
+                    data-testid="browser-quick-canvas"
+                    @click="openInternal('canvas')"
+                  >
+                    <span
+                      class="w-10 h-10 shrink-0 grid place-items-center rounded-xl bg-subtle text-ink-secondary"
+                    >
+                      <UiIcon name="cluster" :size="18" />
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span class="block text-sm font-semibold text-ink-primary">设计画布</span>
+                      <span class="block mt-0.5 text-xs text-ink-muted truncate">
+                        把本地预览放上无限画布
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    class="w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl border border-line-subtle bg-surface text-left transition-colors hover:bg-subtle"
                     data-testid="browser-quick-terminal"
                     @click="openInternal('terminal')"
                   >
@@ -812,7 +832,8 @@ onBeforeUnmount(async () => {
                 class="absolute inset-0 flex bg-surface"
                 data-testid="browser-internal-page"
               >
-                <FilesView v-if="internalPage === 'files'" />
+                <DesignCanvasView v-if="internalPage === 'canvas'" />
+                <FilesView v-else-if="internalPage === 'files'" />
                 <TerminalView v-else-if="internalPage === 'terminal'" />
                 <SideTaskView v-else-if="internalPage === 'side'" />
               </div>

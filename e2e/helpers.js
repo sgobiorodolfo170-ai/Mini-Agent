@@ -53,7 +53,8 @@ export async function launchApp({
   })
   win.on('pageerror', (e) => {
     pageErrors.push(String(e))
-    consoleErrors.push(String(e))
+    // 带上栈：只报"序列化失败"没有可操作性，得知道哪一行触发的
+    consoleErrors.push(`${String(e)}\n${(e && e.stack) || ''}`)
   })
 
   return { electronApp, win, mock, userData, consoleErrors, consoleAll, pageErrors }

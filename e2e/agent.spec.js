@@ -197,6 +197,8 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     // 拒绝后运行照常收尾（mock 罐头回复），但文件从未落盘
     await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
     expect(fs.existsSync(mock.state.agentFile)).toBe(false)
+    // 这条路径不该在控制台留下错误
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
 
     fs.rmSync(mock.state.agentFile, { force: true })
   })

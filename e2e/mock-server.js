@@ -20,6 +20,7 @@ export function createMockServer() {
     failKeys: new Set(),
     mode: 'normal',
     agentFile: '',
+    canvasToolCall: null,
     // 完全访问用例：写入后追加一条普通命令，验证免确认直接执行
     agentCommand: false,
     // 集群验证：主 Agent 第一次调用 spawn_agent 时派发多个子任务
@@ -622,6 +623,33 @@ export function createMockServer() {
         // 否则像真实模型一样直接作答；判断放在回复时（recovery 用例在 agent.run 之后才设 agentFile）。
         if (body.tools && body.tools.length && !hasToolResult) {
           const reply = () => {
+            // 画布用例：模型主动调用 canvas_add_text，验证工具真的接进了 Agent 链路。
+            if (state.canvasToolCall) {
+              sse(res, [
+                JSON.stringify({
+                  choices: [
+                    {
+                      index: 0,
+                      delta: {
+                        tool_calls: [
+                          {
+                            index: 0,
+                            id: 'call-canvas',
+                            type: 'function',
+                            function: {
+                              name: state.canvasToolCall.name,
+                              arguments: JSON.stringify(state.canvasToolCall.arguments || {})
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }),
+                JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })
+              ])
+              return
+            }
             if (!state.agentFile) {
               plainAnswer()
               return

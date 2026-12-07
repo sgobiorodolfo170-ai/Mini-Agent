@@ -3,7 +3,7 @@ const path = require('path')
 
 const { RUN_SCHEMA, recoverRuns } = require('./run-storage')
 const { LEGACY_PERMISSION_MODES } = require('../main/agent/permission')
-const SCHEMA_VERSION = 22
+const SCHEMA_VERSION = 24
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -492,6 +492,7 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
           new_version INTEGER,
           lease_epoch INTEGER,
           status TEXT NOT NULL DEFAULT 'open',
+          reason TEXT,
           created_at INTEGER NOT NULL,
           resolved_at INTEGER
         )`)
@@ -601,6 +602,49 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
       transaction(db, () => {
         if (!columnExists(db, 'agent_tool_calls', 'sandbox')) {
           db.exec('ALTER TABLE agent_tool_calls ADD COLUMN sandbox INTEGER NOT NULL DEFAULT 0')
+        }
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+    if (current < 23) {
+      // v23：设计画布（Onlook 引入方案 P1）。文档存 JSON 快照 + 增量操作日志；
+      // 注册表把项目映射到文档，并保存画布视图状态（当前页、相机）。
+      const { transaction } = require('../main/remote/protocol')
+      transaction(db, () => {
+        db.exec(`
+          CREATE TABLE IF NOT EXISTS canvas_docs (
+            doc_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 0,
+            doc TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS canvas_ops (
+            doc_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            author TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            op TEXT NOT NULL,
+            PRIMARY KEY (doc_id, revision)
+          );
+          CREATE TABLE IF NOT EXISTS canvas_registry (
+            project_id TEXT PRIMARY KEY,
+            doc_id TEXT NOT NULL,
+            view TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL
+          );
+        `)
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+    if (current < 24) {
+      // v24：同步冲突记录"为什么失败"（row_missing / version_mismatch / row_exists /
+      // sequence_exists）。原先原因只在内存里，界面只能显示 op，用户看不懂该保留哪边。
+      const { transaction } = require('../main/remote/protocol')
+      transaction(db, () => {
+        if (!columnExists(db, 'sync_conflicts', 'reason')) {
+          db.exec('ALTER TABLE sync_conflicts ADD COLUMN reason TEXT')
         }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })

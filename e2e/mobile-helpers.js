@@ -1,4 +1,3 @@
-/* global process, window, DOMException, sessionStorage, fetch */
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright-core'

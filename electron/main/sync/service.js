@@ -1,4 +1,5 @@
 const crypto = require('node:crypto')
+const { REASONS, canAdoptRemote } = require('./conflict-reasons')
 const { ROLES, remoteError, transaction } = require('../remote/protocol')
 
 const ENTITY_COLUMNS = Object.freeze({
@@ -44,8 +45,21 @@ const ENTITY_COLUMNS = Object.freeze({
   ])
 })
 
+// 画布文档：整份 doc 作为一个同步单元（按项目），避免逐节点合并产生的结构冲突。
+const CANVAS_ENTITY = 'canvas_docs'
+const CANVAS_COLUMNS = Object.freeze([
+  'id',
+  'doc_id',
+  'project_id',
+  'revision',
+  'doc',
+  'created_at',
+  'updated_at'
+])
+
 const REQUIRED_COLUMNS = Object.freeze({
   projects: Object.freeze(['name', 'path', 'created_at', 'updated_at']),
+  canvas_docs: Object.freeze(['doc', 'project_id', 'created_at', 'updated_at']),
   conversations: Object.freeze(['title', 'created_at', 'updated_at']),
   messages: Object.freeze(['conversation_id', 'role', 'seq', 'created_at', 'updated_at'])
 })
@@ -126,7 +140,8 @@ function validatePayload(entity, entityId, payload) {
   if (!isPlainObject(payload)) {
     throw remoteError('INVALID_SYNC_CHANGE', 'payload 必须是对象')
   }
-  const allowed = ENTITY_COLUMNS[entity]
+  const allowed = entity === CANVAS_ENTITY ? CANVAS_COLUMNS : ENTITY_COLUMNS[entity]
+  if (!allowed) throw remoteError('INVALID_SYNC_CHANGE', `未知实体 ${entity}`)
   for (const column of Object.keys(payload)) {
     if (!allowed.includes(column)) {
       throw remoteError('INVALID_SYNC_CHANGE', `payload 列 ${column} 不在白名单内`)
@@ -140,7 +155,12 @@ function validatePayload(entity, entityId, payload) {
       throw remoteError('INVALID_SYNC_CHANGE', `payload 列 ${column} 类型无效`)
     }
   }
-  if (payload.id !== entityId) {
+  // 画布没有 id 列：它的"实体 id"就是项目 id，用 project_id 对齐
+  if (entity === CANVAS_ENTITY) {
+    if (payload.project_id !== entityId) {
+      throw remoteError('INVALID_SYNC_CHANGE', 'payload.project_id 与 entityId 不一致')
+    }
+  } else if (payload.id !== entityId) {
     throw remoteError('INVALID_SYNC_CHANGE', 'payload.id 与 entityId 不一致')
   }
   for (const column of ['created_at', 'updated_at', 'deleted_at']) {
@@ -166,7 +186,8 @@ function normalizeChange(raw) {
   const changeId = requireText(raw.changeId, 'changeId')
   const deviceId = requireText(raw.deviceId, 'deviceId')
   const entity = requireText(raw.entity, 'entity', 32)
-  if (!Object.hasOwn(ENTITY_COLUMNS, entity)) {
+  // 画布是独立实体（主键是 doc_id，按 project_id 唯一），不在通用 ENTITY_COLUMNS 里
+  if (entity !== CANVAS_ENTITY && !Object.hasOwn(ENTITY_COLUMNS, entity)) {
     throw remoteError('INVALID_SYNC_CHANGE', 'entity 不在白名单内')
   }
   const entityId = requireText(raw.entityId, 'entityId')
@@ -232,8 +253,11 @@ function normalizeChange(raw) {
 
 function sanitizePayload(entity, payload) {
   if (!isPlainObject(payload)) return payload
+  // 画布走自己的列白名单；早先只查 ENTITY_COLUMNS，读画布冲突会直接抛 TypeError
+  const allowed = entity === CANVAS_ENTITY ? CANVAS_COLUMNS : ENTITY_COLUMNS[entity]
+  if (!allowed) return payload
   return Object.fromEntries(
-    ENTITY_COLUMNS[entity]
+    allowed
       .filter((column) => Object.hasOwn(payload, column))
       .map((column) => [column, payload[column]])
   )
@@ -268,6 +292,7 @@ function mapConflict(row) {
     newVersion: row.new_version,
     leaseEpoch: row.lease_epoch,
     status: row.status,
+    reason: row.reason || null,
     createdAt: row.created_at,
     resolvedAt: row.resolved_at
   }
@@ -296,6 +321,11 @@ function recordApplied(db, change, at) {
   ).run(change.changeId, change.deviceId, at)
 }
 
+/** 提示型冲突：只记"发生了一次被拒的写入"，供界面告知用户，不提供覆盖选项。 */
+function recordStaleRevision(db, change, localDoc, at) {
+  return saveConflict(db, change, localDoc, 'stale_revision', at)
+}
+
 function saveConflict(db, change, local, reason, at) {
   const existing = db
     .prepare("SELECT * FROM sync_conflicts WHERE change_id=? AND status='open' LIMIT 1")
@@ -304,8 +334,8 @@ function saveConflict(db, change, local, reason, at) {
   const id = crypto.randomUUID()
   db.prepare(
     `INSERT INTO sync_conflicts(id,change_id,source_device_id,entity,entity_id,local_payload,
-     remote_payload,op,base_version,new_version,lease_epoch,status,created_at,resolved_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,'open',?,NULL)`
+     remote_payload,op,base_version,new_version,lease_epoch,status,reason,created_at,resolved_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,'open',?,?,NULL)`
   ).run(
     id,
     change.changeId,
@@ -318,6 +348,7 @@ function saveConflict(db, change, local, reason, at) {
     change.baseVersion,
     change.newVersion,
     change.leaseEpoch ?? null,
+    reason,
     at
   )
   return {
@@ -326,7 +357,7 @@ function saveConflict(db, change, local, reason, at) {
   }
 }
 
-function createSyncService({ db, authService, now = Date.now }) {
+function createSyncService({ db, authService, now = Date.now, notify } = {}) {
   if (!db || !authService || typeof authService.requireGrant !== 'function') {
     throw new TypeError('createSyncService requires db and authService')
   }
@@ -394,6 +425,11 @@ function createSyncService({ db, authService, now = Date.now }) {
       }
       return
     }
+    // 画布是项目级资源：与项目元数据同一权限口径（operate），不走会话租约
+    if (change.entity === CANVAS_ENTITY) {
+      requireOperate(auth)
+      return
+    }
     const conversation = messageConversation(change)
     if (!conversation.targetId) {
       throw remoteError('INVALID_SYNC_CHANGE', '消息变更缺少 conversation_id')
@@ -405,6 +441,88 @@ function createSyncService({ db, authService, now = Date.now }) {
       conversation.currentId !== conversation.targetId
     ) {
       authorizeConversationWrite(auth, conversation.currentId, at, change.leaseEpoch)
+    }
+  }
+
+  /**
+   * 画布文档的接收端：整份 doc 作为同步单元，按 `project_id` 定位。
+   *
+   * 与其它实体的差别：
+   * - 主键是 `doc_id`，但"一个项目一份文档"，所以按 `project_id` 唯一；
+   * - 冲突以 `revision` 为准，落后就 409，不做逐字段合并（合并会把结构冲突变成静默丢数据）。
+   */
+  function applyCanvasChange(db, change, at, hooks) {
+    const incoming = change.payload
+    let incomingDoc
+    try {
+      incomingDoc = JSON.parse(incoming.doc)
+    } catch {
+      throw remoteError('INVALID_SYNC_CHANGE', '画布 doc 不是合法 JSON')
+    }
+    if (!incomingDoc || typeof incomingDoc.docId !== 'string') {
+      throw remoteError('INVALID_SYNC_CHANGE', '画布 doc 缺少 docId')
+    }
+    const existing = db
+      .prepare('SELECT doc, updated_at FROM canvas_docs WHERE project_id=?')
+      .get(incoming.project_id)
+    if (existing) {
+      let localDoc = null
+      try {
+        localDoc = JSON.parse(existing.doc)
+      } catch {
+        localDoc = null
+      }
+      // revision 只增不减：落后的整份覆盖会丢掉本地更新，按冲突处理。
+      // 同时落一条"提示型"冲突记录：否则用户只会觉得"我这边画布没同步过去"，
+      // 而界面上什么都不显示。这类记录只允许"保留本地"——"采用远端"等于
+      // 用旧版本覆盖新版本，是数据损坏，不该提供。
+      if (localDoc && Number(localDoc.revision) > Number(incomingDoc.revision)) {
+        // 这里只抛错。提示记录必须由调用方在事务外补写——在事务里写会被回滚。
+        throw remoteError('CONFLICT', '本地画布版本更新', 409)
+      }
+    }
+    hooks.withApplying(db, change.changeId, () => {
+      if (existing) {
+        db.prepare(
+          'UPDATE canvas_docs SET doc_id=?, revision=?, doc=?, updated_at=? WHERE project_id=?'
+        ).run(
+          incoming.doc_id,
+          incomingDoc.revision,
+          incoming.doc,
+          incoming.updated_at,
+          incoming.project_id
+        )
+      } else {
+        db.prepare(
+          `INSERT INTO canvas_docs(doc_id, project_id, revision, doc, created_at, updated_at)
+         VALUES(?,?,?,?,?,?)`
+        ).run(
+          incoming.doc_id,
+          incoming.project_id,
+          incomingDoc.revision,
+          incoming.doc,
+          incoming.created_at,
+          incoming.updated_at
+        )
+      }
+      hooks.recordApplied(db, change, at)
+    })
+    // 画布被远端改写后必须广播：界面靠 `canvas:updated` 触发重载，
+    // 不广播的话"这边显示的还是旧版面"，而用户不知道要手动刷新。
+    if (typeof hooks.notify === 'function') {
+      hooks.notify('canvas:updated', {
+        projectId: incoming.project_id,
+        revision: incomingDoc.revision,
+        source: 'sync'
+      })
+    }
+    return {
+      applied: {
+        changeId: change.changeId,
+        entity: change.entity,
+        entityId: change.entityId,
+        idempotent: false
+      }
     }
   }
 
@@ -421,6 +539,14 @@ function createSyncService({ db, authService, now = Date.now }) {
       }
 
       const at = now()
+      // canvas_docs 没有 id 列，主键是 doc_id、按 project_id 唯一；通用查询在这里会直接抛 SQL 错误
+      if (change.entity === CANVAS_ENTITY) {
+        return applyCanvasChange(db, change, at, {
+          withApplying: withSyncApplying,
+          recordApplied,
+          notify
+        })
+      }
       const local = db.prepare(`SELECT * FROM ${change.entity} WHERE id=?`).get(change.entityId)
       let reason = null
       if (change.op === 'insert' && local) reason = 'row_exists'
@@ -592,8 +718,39 @@ function createSyncService({ db, authService, now = Date.now }) {
         if (outcome.conflict) result.conflicts.push(outcome.conflict)
         else result.applied.push(outcome.applied)
       } catch (error) {
+        const changeId =
+          isPlainObject(raw) && typeof raw.changeId === 'string' ? raw.changeId : null
+        // 画布落后版本：事务已回滚，提示记录必须在这里补写才留得住。
+        // 其它错误不记录——它们要么是输入非法（用户改一下就行），要么已有自己的上报路径。
+        if (
+          error.code === 'CONFLICT' &&
+          isPlainObject(raw) &&
+          raw.entity === CANVAS_ENTITY &&
+          typeof raw.entityId === 'string'
+        ) {
+          try {
+            recordStaleRevision(
+              db,
+              {
+                changeId,
+                deviceId: raw.deviceId,
+                entity: raw.entity,
+                entityId: raw.entityId,
+                payload: raw.payload,
+                op: raw.op,
+                baseVersion: raw.baseVersion,
+                newVersion: raw.newVersion,
+                leaseEpoch: raw.leaseEpoch
+              },
+              null,
+              now()
+            )
+          } catch {
+            // 记录失败不该影响"这次推送被拒"这个主结论
+          }
+        }
         result.rejected.push({
-          changeId: isPlainObject(raw) && typeof raw.changeId === 'string' ? raw.changeId : null,
+          changeId,
           code: error.code || 'SYNC_APPLY_FAILED',
           error: error.message || '同步变更应用失败'
         })
@@ -623,7 +780,7 @@ function createSyncService({ db, authService, now = Date.now }) {
 
     let remotePayload = null
     if (resolution === 'remote') {
-      if (!Object.hasOwn(ENTITY_COLUMNS, initial.entity)) {
+      if (initial.entity !== CANVAS_ENTITY && !Object.hasOwn(ENTITY_COLUMNS, initial.entity)) {
         throw remoteError('INVALID_SYNC_CHANGE', '冲突 entity 不在白名单内')
       }
       remotePayload = validatePayload(
@@ -635,7 +792,8 @@ function createSyncService({ db, authService, now = Date.now }) {
     const localPayload = sanitizePayload(initial.entity, parsePayload(initial.local_payload))
     const selectedPayload = resolution === 'remote' ? remotePayload : localPayload
     function authorizeResolution() {
-      if (initial.entity === 'projects') {
+      // 画布与项目元数据同一口径：项目级 operate，不走会话租约
+      if (initial.entity === 'projects' || initial.entity === CANVAS_ENTITY) {
         requireOperate(auth)
         return
       }
@@ -682,6 +840,25 @@ function createSyncService({ db, authService, now = Date.now }) {
       }
       if (resolution === 'local') {
         recordApplied(db, change, at)
+      } else if (conflict.entity === CANVAS_ENTITY) {
+        // 画布没有 id 列，且"采用远端"就是整份覆盖：直接走接收端的同一条路径
+        applyCanvasChange(
+          db,
+          {
+            ...change,
+            payload: remotePayload,
+            // applyCanvasChange 不看版本号字段，给出合法值即可
+            baseVersion: null,
+            newVersion: null
+          },
+          at,
+          {
+            withApplying: withSyncApplying,
+            recordApplied,
+            notify,
+            recordNotice: recordStaleRevision
+          }
+        )
       } else {
         const current = db
           .prepare(`SELECT * FROM ${conflict.entity} WHERE id=?`)
@@ -723,7 +900,149 @@ function createSyncService({ db, authService, now = Date.now }) {
     })
   }
 
-  return { status, pull, acquireLease, push, listConflicts, resolveConflict }
+  /**
+   * 桌面端的冲突入口：不走远程认证（本机用户就是设备主人），其它口径与远程一致。
+   *
+   * 为什么单开一个：远程那套要求 `auth.deviceId` 与角色，桌面没有"远程设备"这层身份；
+   * 直接复用 `resolveConflict` 又会因为 `requireEnabled` 在"同步已停用"时拒绝——
+   * 停用同步后残留的冲突仍然需要能清理。
+   */
+  function localConflicts() {
+    return db
+      .prepare("SELECT * FROM sync_conflicts WHERE status='open' ORDER BY created_at DESC,id DESC")
+      .all()
+      .map(mapConflict)
+  }
+
+  function localResolve({ id, resolution } = {}) {
+    requireText(id, 'id', 200)
+    if (!['local', 'remote'].includes(resolution)) {
+      throw remoteError('INVALID_SYNC_REQUEST', 'resolution 必须是 local 或 remote')
+    }
+    const initial = db.prepare('SELECT * FROM sync_conflicts WHERE id=?').get(id)
+    if (!initial) throw remoteError('NOT_FOUND', '同步冲突不存在', 404)
+    // stale_revision：远端版本落后于本地，只能"保留本地"。
+    // 提供"采用远端"等于用旧数据覆盖新数据，是数据损坏，不该给这个选项。
+    if (resolution === 'remote' && !canAdoptRemote(initial.reason)) {
+      throw remoteError(
+        'INVALID_SYNC_REQUEST',
+        `${REASONS[initial.reason]?.hint || '这类冲突不能采用远端内容'}`,
+        409
+      )
+    }
+    if (initial.status !== 'open') {
+      if (initial.status === `resolved_${resolution}`) {
+        return { ...mapConflict(initial), resolution, idempotent: true }
+      }
+      throw remoteError('STATE_CONFLICT', '同步冲突已按其他方式解决', 409)
+    }
+    const at = now()
+    const change = {
+      changeId: initial.change_id,
+      deviceId: initial.source_device_id,
+      entity: initial.entity,
+      entityId: initial.entity_id,
+      op: initial.op,
+      leaseEpoch: initial.lease_epoch,
+      payload:
+        resolution === 'remote'
+          ? sanitizePayload(initial.entity, parsePayload(initial.remote_payload))
+          : sanitizePayload(initial.entity, parsePayload(initial.local_payload))
+    }
+    return transaction(db, () => {
+      if (resolution === 'local') {
+        recordApplied(db, change, at)
+      } else if (initial.entity === CANVAS_ENTITY) {
+        applyCanvasChange(
+          db,
+          { ...change, payload: change.payload, baseVersion: null, newVersion: null },
+          at,
+          {
+            withApplying: withSyncApplying,
+            recordApplied,
+            notify,
+            recordNotice: recordStaleRevision
+          }
+        )
+      } else {
+        const remotePayload = validatePayload(initial.entity, initial.entity_id, change.payload)
+        const current = db
+          .prepare(`SELECT * FROM ${initial.entity} WHERE id=?`)
+          .get(initial.entity_id)
+        if (initial.op !== 'delete') {
+          validateRequiredRow(initial.entity, { ...current, ...remotePayload })
+        }
+        withSyncApplying(db, initial.change_id, () => {
+          if (initial.op === 'delete') {
+            db.prepare(`DELETE FROM ${initial.entity} WHERE id=?`).run(initial.entity_id)
+          } else {
+            const columns = Object.keys(remotePayload)
+            const values = { ...remotePayload, updated_at: initial.new_version }
+            const versionedUpdates = Object.keys(values).filter((column) => column !== 'id')
+            if (current && versionedUpdates.length) {
+              db.prepare(
+                `UPDATE ${initial.entity} SET ${versionedUpdates.map((column) => `${column}=?`).join(',')} WHERE id=?`
+              ).run(...versionedUpdates.map((column) => values[column]), initial.entity_id)
+            } else if (!current) {
+              const placeholders = columns.map(() => '?').join(',')
+              db.prepare(
+                `INSERT INTO ${initial.entity} (${columns.join(',')}) VALUES (${placeholders})`
+              ).run(...columns.map((column) => remotePayload[column]))
+            }
+          }
+          recordApplied(db, change, at)
+        })
+      }
+      db.prepare('UPDATE sync_conflicts SET status=?,resolved_at=? WHERE id=?').run(
+        `resolved_${resolution}`,
+        at,
+        id
+      )
+      return {
+        ...mapConflict(db.prepare('SELECT * FROM sync_conflicts WHERE id=?').get(id)),
+        resolution,
+        idempotent: false
+      }
+    })
+  }
+
+  /**
+   * 批量解决：逐条独立处理。
+   *
+   * 刻意**不**包成一个事务：一条失败（比如冲突已被别的窗口解决）不该把其他条回滚，
+   * 也不该阻止后面的条目继续。调用方拿到逐条结果，自己决定怎么展示。
+   */
+  function localResolveMany({ ids, resolution } = {}) {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      throw remoteError('INVALID_SYNC_REQUEST', 'ids 必须是非空数组')
+    }
+    const resolved = []
+    const failed = []
+    for (const id of ids) {
+      try {
+        resolved.push(localResolve({ id, resolution }))
+      } catch (error) {
+        failed.push({
+          id: String(id),
+          reason: String((error && error.message) || error),
+          code: error && error.code ? error.code : undefined
+        })
+      }
+    }
+    return { ok: failed.length === 0, resolved, failed, total: ids.length }
+  }
+
+  return {
+    status,
+    pull,
+    acquireLease,
+    push,
+    listConflicts,
+    resolveConflict,
+    localConflicts,
+    localResolve,
+    localResolveMany
+  }
 }
 
 module.exports = { createSyncService }

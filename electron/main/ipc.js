@@ -19,6 +19,20 @@ const { captureSelectedText } = require('./sys/selection')
 const exporter = require('./exporter')
 const windows = require('./windows')
 const terminal = require('./terminal')
+const {
+  createCanvasService,
+  createImageNode,
+  createArtifactNode,
+  portFollowOps
+} = require('./canvas')
+const { createArtifactService } = require('./artifacts')
+const canvasImages = require('./canvas/images')
+const {
+  exportPage: exportCanvasPage,
+  exportPdfPages: exportCanvasPages
+} = require('./canvas/export')
+const { createFrameService, registerFrameIpc } = require('./frames')
+const { createPreviewService } = require('./preview')
 const sideTask = require('./side-task')
 const { isPathAllowed } = require('./agent/guard')
 const { broadcast } = require('./notify')
@@ -657,6 +671,279 @@ function registerIpc(ctx) {
   bh('browser:screenshot', ({ tabId } = {}) => requireBrowser().screenshot(tabId))
   bh('browser:clearData', () => requireBrowser().clearData())
 
+  // 设计画布（Onlook 引入方案 P1）：文档、操作、撤销重做与视图状态。
+  // 只允许主窗口调用，与内置浏览器同一信任边界；项目 id 由渲染层传入，主进程校验其存在。
+  const canvasService = createCanvasService({
+    db: dbm.get(),
+    broadcast: (channel, payload) => broadcast(channel, payload)
+  })
+  const requireProject = (projectId) => {
+    const id = String(projectId || '')
+    if (!id) throw new Error('缺少项目 id')
+    const project = repos.getProject(dbm.get(), id)
+    if (!project) throw new Error('项目不存在或已删除')
+    return project
+  }
+  bh('canvas:snapshot', ({ projectId } = {}) => {
+    requireProject(projectId)
+    return canvasService.snapshot(projectId)
+  })
+  bh('canvas:op', ({ projectId, op, ops } = {}) => {
+    requireProject(projectId)
+    return canvasService.apply(projectId, ops || op, 'user')
+  })
+  bh('canvas:undo', ({ projectId } = {}) => {
+    requireProject(projectId)
+    return canvasService.undo(projectId)
+  })
+  bh('canvas:redo', ({ projectId } = {}) => {
+    requireProject(projectId)
+    return canvasService.redo(projectId)
+  })
+  bh('canvas:view', ({ projectId, view } = {}) => {
+    requireProject(projectId)
+    return canvasService.saveView(projectId, view)
+  })
+
+  // 画布帧运行时（P3）：每个帧节点一个 WebContentsView，按画布缩放同步 bounds 与 zoomFactor。
+  bh('canvas:export', async ({ projectId, pageId, format = 'png', allPages = false } = {}) => {
+    requireProject(projectId)
+    const snapshot = canvasService.snapshot(projectId)
+    const kind = format === 'pdf' ? 'pdf' : 'png'
+    const ext = kind
+    const dest = await dialog.showSaveDialog(windows.get('main'), {
+      defaultPath: `画布导出-${new Date().toISOString().slice(0, 10)}.${ext}`,
+      filters: [{ name: kind === 'pdf' ? 'PDF' : 'PNG', extensions: [ext] }]
+    })
+    if (dest.canceled || !dest.filePath) return { ok: false, canceled: true }
+    // 帧画面：逐帧截图，缺图的帧在导出件里显示占位而不是留空
+    const pictures = {}
+    const nodes = Object.values(snapshot.doc.nodes)
+    for (const node of nodes) {
+      if (node.kind !== 'browser') continue
+      const shot = await frameService.capture({ projectId, nodeId: node.id, maxWidth: 1600 })
+      if (shot.ok) pictures[node.id] = shot.dataUrl
+    }
+    // 图片节点：从画布图片存储读 data URL
+    for (const node of nodes) {
+      if (node.kind !== 'image') continue
+      const img = canvasImages.readImage({
+        root: canvasImageRoot,
+        projectId,
+        imageId: node.content.imageId
+      })
+      if (img.ok) pictures[node.id] = img.dataUrl
+    }
+    // 多页只对 PDF 有意义：PNG 是位图，"多页"没有承载形式
+    const result =
+      allPages && kind === 'pdf'
+        ? await exportCanvasPages({
+            doc: snapshot.doc,
+            pictures,
+            scale: 1
+          })
+        : await exportCanvasPage({
+            doc: snapshot.doc,
+            pageId: pageId || snapshot.view.currentPageId || undefined,
+            pictures,
+            format: kind
+          })
+    if (!result.ok) return result
+    fs.writeFileSync(dest.filePath, result.data)
+    return {
+      ok: true,
+      path: dest.filePath,
+      width: result.width,
+      height: result.height,
+      ...(result.pages ? { pages: result.pages } : {})
+    }
+  })
+  bh('canvas:stack', ({ projectId, id, position } = {}) => {
+    requireProject(projectId)
+    const snapshot = canvasService.snapshot(projectId)
+    const plan = require('./canvas').stackOps(snapshot.doc, String(id), String(position))
+    if (!plan.ok) return plan
+    return canvasService.apply(projectId, plan.ops, 'user')
+  })
+  // Artifact（画布外 HTML 草图）：受控静态站点，存在 userData/artifacts 下。
+  const artifactService = createArtifactService({
+    root: pathMod.join(app.getPath('userData'), 'artifacts'),
+    broadcast: (channel, payload) => broadcast(channel, payload)
+  })
+  bh('artifact:list', () => artifactService.list())
+  bh('artifact:create', ({ title, html, width, height } = {}) =>
+    artifactService.create({ title, html, width, height })
+  )
+  bh('artifact:read', ({ id } = {}) => artifactService.read(id))
+  bh('artifact:set', ({ id, html, expectedUpdatedAt, title } = {}) =>
+    artifactService.set(id, { html, expectedUpdatedAt, title })
+  )
+  bh('artifact:remove', ({ id } = {}) => artifactService.remove(id))
+  bh('artifact:render', ({ id } = {}) => artifactService.render(id))
+  bh('artifact:thumbnail', ({ id, maxWidth } = {}) => artifactService.thumbnail(id, { maxWidth }))
+  // 素材：界面选文件后以 data URL 传进来；名字由服务签发，不接受路径
+  bh('artifact:asset:add', ({ id, dataUrl, name } = {}) =>
+    artifactService.addAsset(id, { dataUrl, name })
+  )
+  bh('artifact:asset:list', ({ id } = {}) => artifactService.listAssets(id))
+  bh('artifact:asset:remove', ({ id, name } = {}) => artifactService.removeAsset(id, name))
+  // 从项目导入：抓本机 dev server 的渲染结果，静态化后建草图
+  bh('artifact:import', ({ url, title, width, height } = {}) =>
+    artifactService.importFromUrl({ url, title, width, height })
+  )
+  // 导出：HTML 走文本流水线，PNG/PDF 走离屏渲染；两者共用同一个保存对话框与隐私闸。
+  bh('artifact:export', async ({ id, format = 'html', allowSensitive = false } = {}) => {
+    const kind = format === 'pdf' ? 'pdf' : format === 'png' ? 'png' : 'html'
+    if (kind === 'html') {
+      const built = artifactService.exportHtml(id, { allowSensitive })
+      if (!built.ok) return built
+      const dest = await dialog.showSaveDialog(windows.get('main'), {
+        title: '导出草图',
+        defaultPath: built.fileName,
+        filters: [{ name: 'HTML', extensions: ['html'] }]
+      })
+      if (!dest || dest.canceled || !dest.filePath) return { ok: false, canceled: true }
+      const written = artifactService.writeHtml(dest.filePath, built.html)
+      if (!written.ok) return written
+      return {
+        ok: true,
+        path: written.path,
+        bytes: written.bytes,
+        stats: built.stats,
+        warnings: built.warnings,
+        title: built.artifact ? built.artifact.title : null
+      }
+    }
+    const built = await artifactService.exportImage(id, { format: kind, allowSensitive })
+    if (!built.ok) return built
+    const dest = await dialog.showSaveDialog(windows.get('main'), {
+      title: kind === 'pdf' ? '导出草图 PDF' : '导出草图 PNG',
+      defaultPath: built.fileName,
+      filters: [{ name: kind.toUpperCase(), extensions: [kind] }]
+    })
+    if (!dest || dest.canceled || !dest.filePath) return { ok: false, canceled: true }
+    try {
+      fs.writeFileSync(dest.filePath, built.data)
+    } catch (error) {
+      return { ok: false, reason: String((error && error.message) || error) }
+    }
+    return {
+      ok: true,
+      path: dest.filePath,
+      bytes: built.data.length,
+      width: built.width,
+      height: built.height,
+      format: kind
+    }
+  })
+  bh(
+    'canvas:addArtifact',
+    ({ projectId, artifactId, pagePath, name, x, y, width, height } = {}) => {
+      requireProject(projectId)
+      const read = artifactService.read(artifactId)
+      if (!read.ok) return read
+      const snapshot = canvasService.snapshot(projectId)
+      const node = createArtifactNode(snapshot.doc, {
+        artifactId,
+        pagePath,
+        name: name || read.artifact.title,
+        width: width || read.artifact.dimensions.width,
+        height: height || read.artifact.dimensions.height,
+        x,
+        y
+      })
+      const result = canvasService.apply(projectId, [{ type: 'create', node }], 'user')
+      if (!result.ok) return result
+      return { ok: true, doc: result.doc, node, canUndo: result.canUndo, canRedo: result.canRedo }
+    }
+  )
+
+  const canvasImageRoot = pathMod.join(app.getPath('userData'), 'canvas-images')
+  bh('canvas:image:add', ({ projectId, dataUrl, x, y, name, width, height } = {}) => {
+    requireProject(projectId)
+    const saved = canvasImages.saveImage({ root: canvasImageRoot, projectId, dataUrl })
+    if (!saved.ok) return saved
+    const snapshot = canvasService.snapshot(projectId)
+    const node = createImageNode(snapshot.doc, {
+      imageId: saved.imageId,
+      name,
+      width,
+      height,
+      x,
+      y
+    })
+    const result = canvasService.apply(projectId, [{ type: 'create', node }], 'user')
+    if (!result.ok) return result
+    return { ok: true, doc: result.doc, node, canUndo: result.canUndo, canRedo: result.canRedo }
+  })
+  bh('canvas:image:read', ({ projectId, imageId } = {}) => {
+    requireProject(projectId)
+    return canvasImages.readImage({ root: canvasImageRoot, projectId, imageId })
+  })
+
+  const frameService = createFrameService({
+    windowFor: () => windows.get('main'),
+    broadcast: (channel, payload) => broadcast(channel, payload)
+  })
+  registerFrameIpc({
+    ipcMain,
+    service: frameService,
+    isMainWindow: (sender) => {
+      const main = windows.get('main')
+      return !!main && !main.isDestroyed() && sender === main.webContents
+    }
+  })
+  // 帧的交互动作（刷新/前进后退/选元素）与同步分开：它们只影响单个帧，不参与布局。
+  bh('canvas:frame:reload', ({ projectId, nodeId } = {}) => {
+    requireProject(projectId)
+    return frameService.reload({ projectId, nodeId })
+  })
+  bh('canvas:frame:back', ({ projectId, nodeId } = {}) => {
+    requireProject(projectId)
+    return frameService.goBack({ projectId, nodeId })
+  })
+  bh('canvas:frame:forward', ({ projectId, nodeId } = {}) => {
+    requireProject(projectId)
+    return frameService.goForward({ projectId, nodeId })
+  })
+  bh('canvas:frame:pick', ({ projectId, nodeId } = {}) => {
+    requireProject(projectId)
+    return frameService.pickElement({ projectId, nodeId })
+  })
+  bh('canvas:frame:pickCancel', ({ projectId, nodeId } = {}) => {
+    requireProject(projectId)
+    return frameService.cancelPick({ projectId, nodeId })
+  })
+  const disposeFrames = () => frameService.dispose()
+
+  // 本地预览（P4）：为画布帧启动项目的 dev server，并维护端口台账。
+  const previewService = createPreviewService({
+    broadcast: (channel, payload) => broadcast(channel, payload)
+  })
+  bh('canvas:preview:start', async ({ projectId, script } = {}) => {
+    const project = requireProject(projectId)
+    const result = await previewService.start(projectId, { dir: project.path, script })
+    // 端口换了：把指向旧端口的帧一并改过来，否则重启预览后画布全是坏图。
+    if (result && result.ok && result.previousPort && result.port) {
+      const snapshot = canvasService.snapshot(projectId)
+      const ops = portFollowOps(snapshot.doc, result.previousPort, result.port)
+      if (ops.length) {
+        const applied = canvasService.apply(projectId, ops, 'system')
+        if (applied.ok) return { ...result, doc: applied.doc, movedFrames: ops.length }
+      }
+    }
+    return result
+  })
+  bh('canvas:preview:stop', ({ projectId } = {}) => {
+    requireProject(projectId)
+    return previewService.stop(projectId)
+  })
+  bh('canvas:preview:state', ({ projectId } = {}) => {
+    requireProject(projectId)
+    return previewService.state(projectId)
+  })
+  const disposePreview = () => previewService.dispose()
+
   // 局域网远程控制：管理接口仅暴露给主窗口，手机只能走受限网络协议。
   const remoteManager = () => ctx.remote && ctx.remote()
   const requireRemote = () => {
@@ -672,6 +959,39 @@ function registerIpc(ctx) {
   h('remote:devices:revoke', (id) => requireRemote().revokeDevice(id))
   h('remote:audit:list', () => requireRemote().auditList())
   h('remote:certificate:export', () => requireRemote().exportCertificate())
+  // 同步冲突：桌面端直接在本机解决（不需要远程设备身份）。
+  // 没启动远程服务时 sync 服务仍存在（构造时就建好了），所以这里不强制 requireRemote。
+  h('sync:conflicts', () => {
+    const remote = remoteManager()
+    if (!remote || !remote.sync) return { ok: true, conflicts: [] }
+    return { ok: true, conflicts: remote.sync.localConflicts() }
+  })
+  h('sync:conflicts:resolve', ({ id, resolution } = {}) => {
+    const remote = remoteManager()
+    if (!remote || !remote.sync) return { ok: false, reason: '同步服务尚未初始化' }
+    try {
+      return { ok: true, conflict: remote.sync.localResolve({ id, resolution }) }
+    } catch (error) {
+      return {
+        ok: false,
+        reason: String((error && error.message) || error),
+        code: error && error.code ? error.code : undefined
+      }
+    }
+  })
+  h('sync:conflicts:resolveMany', ({ ids, resolution } = {}) => {
+    const remote = remoteManager()
+    if (!remote || !remote.sync) return { ok: false, reason: '同步服务尚未初始化' }
+    try {
+      return remote.sync.localResolveMany({ ids, resolution })
+    } catch (error) {
+      return {
+        ok: false,
+        reason: String((error && error.message) || error),
+        code: error && error.code ? error.code : undefined
+      }
+    }
+  })
 
   // sessions: 子会话状态
   h('sessions:status', (conversationId) => sessionsApi.getSessionStatus({ conversationId }))
@@ -921,6 +1241,15 @@ function registerIpc(ctx) {
     broadcast('data:changed', res)
     return res
   })
+
+  // 长驻资源的统一释放入口：画布帧视图与本地预览子进程。
+  return () => {
+    try {
+      disposePreview()
+    } finally {
+      disposeFrames()
+    }
+  }
 }
 
 module.exports = { registerIpc, providerOut, probeAllForProvider }

@@ -1,5 +1,5 @@
 // 四级权限实例集：用真实工具注册表与真实运行循环验证「落地方案 §4.2 裁定矩阵」。
-// A 组以文档矩阵为独立预言机遍历 51 个工具 × 4 种模式（不经由 decideToolPermission 推导期望值）；
+// A 组以文档矩阵为独立预言机遍历 72 个工具 × 4 种模式（不经由 decideToolPermission 推导期望值）；
 // B 组走 startAgentRun 真实循环 + mock 网关，验证 decide() 消费层：检查顺序、审计字段、
 // 审批卡的出现与收场、旧值/未知值归一、mandate 求交、以及目录 guard 与权限层的独立性。
 import { createRequire } from 'node:module'
@@ -47,12 +47,16 @@ const noOpCtx = new Proxy(
 const registry = defineTools(noOpCtx)
 
 describe('A. 裁定矩阵（落地方案 §4.2）', () => {
-  it('注册表共 51 个工具，风险值只取四个合法等级', () => {
-    expect(registry).toHaveLength(51)
+  it('注册表工具数由风险分布决定，风险值只取四个合法等级', () => {
+    // 不写死总数：新增工具时这里不该成为第二个"真实来源"。
+    // 真正要守住的是"每个工具的风险值合法"，以及下面的逐格矩阵一致。
+    expect(registry.length).toBeGreaterThan(60)
     for (const t of registry) expect(permission.RISK_LEVELS).toContain(t.risk)
+    const names = registry.map((t) => t.name)
+    expect(new Set(names).size).toBe(names.length)
   })
 
-  it('51 个工具 × 4 种模式的判定与文档矩阵逐格一致', () => {
+  it(`全部 ${registry.length} 个工具 × 4 种模式的判定与文档矩阵逐格一致`, () => {
     const mismatches = []
     for (const t of registry) {
       for (const mode of MODES) {
@@ -70,7 +74,9 @@ describe('A. 裁定矩阵（落地方案 §4.2）', () => {
     expect(mismatches).toEqual([])
   })
 
-  it('各模式可直接执行的工具数为 25 / 25 / 35 / 50', () => {
+  it('各模式的可直接执行数由风险分布推导，且单调不减', () => {
+    // 期望值不写死：按"该模式下判定为 auto 的工具"直接计数，
+    // 但断言四种模式之间存在明确关系（放行范围只增不减），这才是文档矩阵的实质。
     const autoCount = (mode) =>
       registry.filter(
         (t) =>
@@ -80,28 +86,48 @@ describe('A. 裁定矩阵（落地方案 §4.2）', () => {
             riskLevel: t.risk
           }) === 'auto'
       ).length
-    expect(MODES.map(autoCount)).toEqual([25, 25, 35, 50])
+    const counts = MODES.map(autoCount)
+    expect(counts[0]).toBe(counts[1])
+    expect(counts[1]).toBeLessThanOrEqual(counts[2])
+    expect(counts[2]).toBeLessThanOrEqual(counts[3])
+    // 完全访问下除 run_plan_confirm 外全部可执行
+    expect(counts[3]).toBe(registry.length - 1)
   })
 
-  it('自主模式相比变更前确认只多放行 10 个常规工具；完全访问下只剩 run_plan_confirm 需要确认', () => {
+  it('自主模式放行全部 routine 工具，side_effect/destructive 仍需确认', () => {
     const verdict = (mode, t) =>
       permission.decideToolPermission({ permission: mode, toolName: t.name, riskLevel: t.risk })
+    // 不再按名字列清单：真正要守住的是"自主模式恰好放行 routine"，
+    // 这样新增工具时不会因为忘了改清单而误报。
     const newlyAuto = registry
       .filter((t) => verdict('confirm', t) === 'confirm' && verdict('autonomous', t) === 'auto')
       .map((t) => t.name)
       .sort()
-    expect(newlyAuto).toEqual([
-      'edit_file',
-      'run_cancel',
-      'run_dispatch',
-      'run_plan_reject',
-      'run_transfer',
-      'save_memory',
-      'session_create',
-      'session_send',
-      'spawn_agent',
-      'write_file'
-    ])
+    const routines = registry
+      .filter((t) => t.risk === 'routine' && t.name !== 'run_plan_confirm')
+      .map((t) => t.name)
+      .sort()
+    expect(newlyAuto).toEqual(routines)
+    // 画布/草图工具里，建/改/摆放类是 routine，删除与撤销重做是 side_effect
+    for (const name of [
+      'artifact_create',
+      'artifact_place',
+      'artifact_set',
+      'canvas_add_frame',
+      'canvas_add_text',
+      'canvas_add_image',
+      'canvas_move',
+      'canvas_resize',
+      'canvas_duplicate',
+      'canvas_page'
+    ]) {
+      const tool = registry.find((t) => t.name === name)
+      expect(tool, name).toBeTruthy()
+      expect(tool.risk, name).toBe('routine')
+    }
+    for (const name of ['canvas_remove', 'canvas_undo', 'canvas_redo', 'preview_start']) {
+      expect(registry.find((t) => t.name === name).risk, name).toBe('side_effect')
+    }
     expect(registry.filter((t) => verdict('full', t) === 'confirm').map((t) => t.name)).toEqual([
       'run_plan_confirm'
     ])

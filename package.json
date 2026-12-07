@@ -15,7 +15,7 @@
     "test:e2e": "vitest run --config vitest.e2e.config.mjs",
     "test:e2e:mock": "vitest run --config vitest.e2e.config.mjs --exclude \"e2e/real-provider.spec.js\"",
     "test:e2e:mobile": "vitest run --config vitest.e2e.config.mjs e2e/mobile.spec.js e2e/mobile-sync.spec.js",
-    "lint": "eslint src electron tests --no-warn-ignored",
+    "lint": "eslint src electron tests e2e --no-warn-ignored",
     "format": "prettier --check ."
   },
   "devDependencies": {

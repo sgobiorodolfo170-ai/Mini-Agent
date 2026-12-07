@@ -59,6 +59,29 @@ const planService = require('./plan-service')
 const { createRunControl } = require('../remote/run-control-service')
 const { isShuttingDown } = require('../lifecycle')
 const { getBrowser } = require('../browser')
+// 画布与预览：惰性单例，主进程只建一次；Agent 工具通过 ctx 使用。
+let canvasRuntime = null
+let previewRuntime = null
+let artifactsRuntime = null
+function canvasServices() {
+  if (!canvasRuntime) {
+    const { createCanvasService } = require('../canvas')
+    canvasRuntime = createCanvasService({
+      db: dbm.get(),
+      broadcast: (channel, payload) => require('../notify').broadcast(channel, payload)
+    })
+  }
+  return canvasRuntime
+}
+function previewService() {
+  if (!previewRuntime) {
+    const { createPreviewService } = require('../preview')
+    previewRuntime = createPreviewService({
+      broadcast: (channel, payload) => require('../notify').broadcast(channel, payload)
+    })
+  }
+  return previewRuntime
+}
 const { retrieveProjectKb, startProjectIndex } = require('../rag/index')
 const { renderKbSystem } = require('../gateway/context')
 const { createComputerService } = require('../computer/service')
@@ -1369,6 +1392,8 @@ async function doAgentRun({
   const settings = inherited || repos.getAllSettings(db)
   const conv = repos.getConversation(db, conversationId)
   const params = resolveAgentParams(settings, conv, provider, model)
+  // 画布按项目隔离：没有项目的会话不注册画布工具。
+  const projectForCanvas = conv && conv.projectId ? repos.getProject(db, conv.projectId) : null
   const electron = require('electron')
   const worktreePath =
     workspaceInfo && workspaceInfo.mode === 'worktree' ? workspaceInfo.path : null
@@ -1384,6 +1409,49 @@ async function doAgentRun({
     memoryPath: path.join(electron.app.getPath('userData'), 'agent-memory.md'),
     browserFactory: (opts) => new electron.BrowserWindow(opts),
     browser: getBrowser() ? getBrowser().forRun(runId) : null,
+    // 画布工具的作用域：本会话所属项目；没有项目时工具不注册。
+    canvas: projectForCanvas
+      ? {
+          projectId: projectForCanvas.id,
+          projectPath: projectForCanvas.path,
+          snapshot: (id) => canvasServices().snapshot(id),
+          apply: (id, ops, author) => canvasServices().apply(id, ops, author),
+          undo: (id) => canvasServices().undo(id),
+          redo: (id) => canvasServices().redo(id),
+          firstRestingPageId: require('../canvas').firstRestingPageId,
+          createFrameNode: require('../canvas').createFrameNode,
+          createTextNode: require('../canvas').createTextNode,
+          createPage: require('../canvas').createPage,
+          createImageNode: require('../canvas').createImageNode,
+          createArtifactNode: require('../canvas').createArtifactNode,
+          uid: require('../canvas').uid,
+          authorizedDirs
+        }
+      : null,
+    artifacts: projectForCanvas
+      ? (() => {
+          if (!artifactsRuntime) {
+            const { createArtifactService } = require('../artifacts')
+            artifactsRuntime = createArtifactService({
+              root: path.join(electron.app.getPath('userData'), 'artifacts'),
+              broadcast: (channel, payload) => require('../notify').broadcast(channel, payload)
+            })
+          }
+          return artifactsRuntime
+        })()
+      : null,
+    canvasImages: projectForCanvas
+      ? {
+          save: (payload) =>
+            require('../canvas/images').saveImage({
+              root: path.join(electron.app.getPath('userData'), 'canvas-images'),
+              projectId: payload.projectId,
+              dataUrl: payload.dataUrl,
+              buffer: payload.buffer
+            })
+        }
+      : null,
+    preview: previewService(),
     computer: computerFacade,
     mcpServers: mcpConfig.servers,
     mcpDiagnostics: mcpConfig.diagnostics,

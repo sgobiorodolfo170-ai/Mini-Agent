@@ -15,6 +15,9 @@ const TABLES = [
   'key_events',
   'api_keys',
   'providers',
+  'canvas_ops',
+  'canvas_docs',
+  'canvas_registry',
   'settings'
 ]
 
@@ -37,6 +40,10 @@ async function exportAll(db, destPath, { includeKeys = false, decryptSecret = (s
   const runs = q('SELECT * FROM agent_runs')
   const calls = q('SELECT * FROM agent_tool_calls')
   const keyEvents = q('SELECT * FROM key_events')
+  // 设计画布：文档快照 + 操作日志 + 项目→文档注册（含当前页与相机）
+  const canvasDocs = q('SELECT * FROM canvas_docs')
+  const canvasOps = q('SELECT * FROM canvas_ops')
+  const canvasRegistry = q('SELECT * FROM canvas_registry')
 
   const data = {
     app: 'miniagent',
@@ -67,7 +74,10 @@ async function exportAll(db, destPath, { includeKeys = false, decryptSecret = (s
     embeddings,
     runs,
     calls,
-    keyEvents
+    keyEvents,
+    canvasDocs,
+    canvasOps,
+    canvasRegistry
   }
   fs.writeFileSync(destPath, JSON.stringify(data), 'utf8')
   return {
@@ -80,7 +90,8 @@ async function exportAll(db, destPath, { includeKeys = false, decryptSecret = (s
     messages: messages.length,
     kbs: kbs.length,
     docs: docs.length,
-    chunks: chunks.length
+    chunks: chunks.length,
+    canvases: canvasDocs.length
   }
 }
 
@@ -274,6 +285,17 @@ async function importAll(db, srcPath, { encryptSecret = (s) => s } = {}) {
       ],
       data.calls || []
     )
+    ins(
+      'canvas_docs',
+      ['doc_id', 'project_id', 'revision', 'doc', 'created_at', 'updated_at'],
+      data.canvasDocs || []
+    )
+    ins('canvas_ops', ['doc_id', 'revision', 'author', 'at', 'op'], data.canvasOps || [])
+    ins(
+      'canvas_registry',
+      ['project_id', 'doc_id', 'view', 'created_at'],
+      data.canvasRegistry || []
+    )
     db.exec('COMMIT')
   } catch (e) {
     db.exec('ROLLBACK')
@@ -284,7 +306,8 @@ async function importAll(db, srcPath, { encryptSecret = (s) => s } = {}) {
     conversations: (data.conversations || []).length,
     messages: (data.messages || []).length,
     kbs: (data.kbs || []).length,
-    keysWithSecret: (data.secrets || []).length
+    keysWithSecret: (data.secrets || []).length,
+    canvases: (data.canvasDocs || []).length
   }
 }
 

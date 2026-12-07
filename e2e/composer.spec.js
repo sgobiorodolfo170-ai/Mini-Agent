@@ -27,7 +27,7 @@ async function box(win, testid) {
   })
 }
 
-function rect(self, child) {
+function rect(self) {
   return self.evaluate((n) => {
     const c = n.closest('.ac-card')
     const r = c.getBoundingClientRect()
@@ -287,7 +287,7 @@ describe('AgentComposer 视觉与状态验收', () => {
     expect(bPlaceholder).toBe('提出后续修改要求')
     expect(bMode).toContain('自主模式')
     // 自主模式使用品牌强调色（蓝色系）而非中性灰
-    const [r, g, bl] = modeColor.match(/\d+/g).map(Number)
+    const [r, , bl] = modeColor.match(/\d+/g).map(Number)
     expect(bl).toBeGreaterThan(r)
     expect(b.card.h).toBe(a.card.h)
     expect(bSend.w).toBe(32)

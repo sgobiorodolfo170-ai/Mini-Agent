@@ -5,6 +5,7 @@ const { assertAllowed, readFileAllowed, writeFileAllowed, updateFileAllowed } = 
 const { webSearch } = require('./web-search')
 const { createBrowserSession } = require('./browser-session')
 const { withMcpServer } = require('./mcp-client')
+const { createCanvasTools } = require('./canvas-tools')
 const { upsertMemoryFile } = require('./memory')
 const { processRegistry } = require('../lifecycle')
 const { filterTools } = require('./cluster-policy')
@@ -1042,6 +1043,8 @@ function defineTools(ctx) {
       }
     }
   ]
+  // 设计画布工具：只在会话关联项目、且画布/预览服务可用时出现。
+  if (ctx.canvas) tools.push(...createCanvasTools(ctx))
   return filterTools(tools, { cluster: !!ctx.cluster, mandate: ctx.mandate || null })
 }
 
