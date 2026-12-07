@@ -21,7 +21,15 @@ export const useSessionsStore = defineStore('sessions', {
     },
     finished(state) {
       return state.list.filter((s) =>
-        ['done', 'stopped', 'error', 'max_steps', 'transferred', 'interrupted'].includes(s.status)
+        [
+          'done',
+          'stopped',
+          'error',
+          'max_steps',
+          'transferred',
+          'interrupted',
+          'truncated'
+        ].includes(s.status)
       )
     }
   },

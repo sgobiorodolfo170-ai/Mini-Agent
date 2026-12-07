@@ -1274,6 +1274,7 @@ const RUN_STATUS_LABELS: Record<string, string> = {
   stopped: '已停止',
   error: '出错',
   max_steps: '达到步数上限',
+  truncated: '输出被截断',
   transferred: '已移交',
   interrupted: '执行中断',
   cancelled: '已取消'

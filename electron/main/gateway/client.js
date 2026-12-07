@@ -14,13 +14,26 @@ const TIMEOUT_LABELS = {
 }
 
 class GatewayError extends Error {
-  constructor(kind, status, detail) {
+  constructor(kind, status, detail, meta = {}) {
     super(detail || kind)
     this.name = 'GatewayError'
     this.kind = kind
     this.status = status || 0
     this.detail = detail || ''
+    this.retryAfterMs =
+      Number.isFinite(meta.retryAfterMs) && meta.retryAfterMs >= 0 ? meta.retryAfterMs : null
   }
+}
+
+// Retry-After 允许两种格式：秒数（RFC 9110 delay-seconds）或 HTTP-date。
+function parseRetryAfter(value, now = Date.now()) {
+  if (value == null) return null
+  const text = String(value).trim()
+  if (!text) return null
+  if (/^\d+$/.test(text)) return Number(text) * 1000
+  const at = Date.parse(text)
+  if (!Number.isFinite(at)) return null
+  return Math.max(0, at - now)
 }
 
 function streamTimeout(phase, timeoutMs) {
@@ -200,7 +213,10 @@ async function chatStream(
     }
     if (!res.ok) {
       const detail = await waitForOperation(() => res.text().catch(() => ''), control, 0)
-      throw new GatewayError(classifyHttpStatus(res.status), res.status, detail.slice(0, 800))
+      const retryAfter = parseRetryAfter(res.headers && res.headers.get?.('retry-after'))
+      throw new GatewayError(classifyHttpStatus(res.status), res.status, detail.slice(0, 800), {
+        retryAfterMs: retryAfter
+      })
     }
     if (!res.body) throw new GatewayError('retryable', res.status, 'empty response body')
 
@@ -248,6 +264,7 @@ module.exports = {
   StreamTimeoutError,
   DEFAULT_STREAM_TIMEOUTS,
   classifyHttpStatus,
+  parseRetryAfter,
   joinUrl,
   chatStream,
   chatOnce,

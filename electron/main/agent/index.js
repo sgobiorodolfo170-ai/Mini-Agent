@@ -28,7 +28,8 @@ const {
   msgOut,
   effectiveParams,
   safeJson,
-  retrieveKbBlocks
+  retrieveKbBlocks,
+  isVisionModel
 } = require('../gateway/index')
 const { decryptSecret } = require('../../store/keys')
 const { broadcast } = require('../notify')
@@ -36,6 +37,7 @@ const { defineTools } = require('./tools')
 const { escalateRisk, redactToolArgs, isNetworkOnlyCommand } = require('./guard')
 const sandboxExecutor = require('./sandbox/executor')
 const { runAgentLoop } = require('./loop')
+const { trimAgentMessages } = require('./context')
 const { readMemoryFile } = require('./memory')
 const { parseMcpServersDetailed } = require('./mcp-client')
 const runtimeLog = require('../runtime-log')
@@ -250,6 +252,8 @@ function summarize(toolName, args) {
     if (toolName === 'web_fetch') return `抓取网页 ${args.url}`
     if (toolName === 'web_search') return `搜索「${args.query}」`
     if (toolName === 'edit_file') return `编辑文件 ${args.path}`
+    if (toolName === 'apply_patch')
+      return `应用补丁（${String(args.patch || '').split(/\r?\n/).length} 行）`
     if (toolName === 'grep_files') return `搜索内容「${args.pattern}」@ ${args.dir}`
     if (toolName === 'update_todo') return `更新任务清单: ${args.action}`
     if (toolName === 'save_memory') return `保存记忆「${args.name}」`
@@ -353,7 +357,10 @@ async function withKeyRetry(db, provider, fn) {
       repos.updateKeyStatus(
         db,
         key.id,
-        scheduler.applyKeyResult(key, kind, Date.now(), { lastError: lastErr })
+        scheduler.applyKeyResult(key, kind, Date.now(), {
+          lastError: lastErr,
+          retryAfterMs: e && e.retryAfterMs
+        })
       )
       repos.logKeyEvent(db, { apiKeyId: key.id, kind: 'request', result: kind, detail: lastErr })
     }
@@ -1392,6 +1399,8 @@ async function doAgentRun({
   const settings = inherited || repos.getAllSettings(db)
   const conv = repos.getConversation(db, conversationId)
   const params = resolveAgentParams(settings, conv, provider, model)
+  // 视觉能力来自模型条目的手工标记：未标记时工具不返回图片，避免供应商直接报错。
+  const supportsVision = isVisionModel(provider, model)
   // 画布按项目隔离：没有项目的会话不注册画布工具。
   const projectForCanvas = conv && conv.projectId ? repos.getProject(db, conv.projectId) : null
   const electron = require('electron')
@@ -1402,6 +1411,7 @@ async function doAgentRun({
   reportMcpDiagnostics(mcpConfig.diagnostics)
   const ctx = {
     authorizedDirs,
+    supportsVision,
     workingDir: worktreePath || resolveWorkingDir(db, conversationId),
     clipboard: electron.clipboard,
     shell: electron.shell,
@@ -1708,7 +1718,12 @@ async function doAgentRun({
   const modelCallWith = (apiKey) => async (msgs, context) => {
     if (!(await getControlRuntime(db).runs.checkpoint(runId, state)))
       return { content: '', toolCalls: [], stopped: true }
-    const payload = { model, messages: msgs, stream: true, tools: toolSchemas(tools) }
+    const payload = {
+      model,
+      messages: trimAgentMessages(msgs, params.maxChars),
+      stream: true,
+      tools: toolSchemas(tools)
+    }
     const tokenLimit = Math.min(
       Number(params.maxTokens) || Infinity,
       state.mandate?.limits.maxTokens || Infinity
@@ -1849,6 +1864,7 @@ async function doAgentRun({
   const execute = async (tool, args, callId) => {
     const t0 = Date.now()
     let resultText = ''
+    let resultForLoop = ''
     let error = null
     if (!(await getControlRuntime(db).runs.checkpoint(runId, state))) throw new Error('任务已停止')
 
@@ -1902,10 +1918,27 @@ async function doAgentRun({
     })
     try {
       const r = await tool.handler(args, callId)
-      resultText = typeof r === 'string' ? r : JSON.stringify(r)
+      const multimodal =
+        r &&
+        typeof r === 'object' &&
+        Array.isArray(r.content) &&
+        r.content.some((part) => part && part.type === 'image_url' && part.image_url)
+      if (multimodal) {
+        // 审计只存文本摘要，绝不把 base64 写进 agent_tool_calls。
+        resultText =
+          r.content
+            .filter((part) => part && part.type === 'text' && part.text)
+            .map((part) => String(part.text))
+            .join('\n') || '(工具返回了图片)'
+        resultForLoop = r
+      } else {
+        resultText = typeof r === 'string' ? r : JSON.stringify(r)
+        resultForLoop = resultText
+      }
     } catch (e) {
       error = String((e && e.message) || e)
       resultText = '工具执行失败: ' + error
+      resultForLoop = resultText
     }
     callCount = step
     repos.finishToolCall(db, ledgerId, {
@@ -1941,7 +1974,7 @@ async function doAgentRun({
       notified: after.notifications.length
     })
     if (error) throw new Error(error)
-    return resultText
+    return resultForLoop
   }
   const onEvent = (type, payload) => broadcast('agent:event', { type, runId, ...payload })
 
@@ -1978,6 +2011,7 @@ async function doAgentRun({
       maxSteps: state.maxSteps,
       initialSteps: checkpoint ? Number(checkpoint.stepsUsed) || 0 : 0,
       toolMap,
+      supportsVision,
       isStopped: () => state.stopped,
       isTransferred: () => !!state.transferred,
       modelCall: (msgs) => withKeyRetry(db, provider, (apiKey) => modelCallWith(apiKey)(msgs)),
@@ -1994,6 +2028,15 @@ async function doAgentRun({
     finalContent = lastAssistantContent(result.messages)
     stepsUsed = result.steps
     status = result.status === 'done' ? 'done' : result.status
+    if (result.reason) failureReason = result.reason
+    if (status === 'truncated') {
+      finalContent =
+        (finalContent ? finalContent + '\n\n' : '') +
+        '> ⚠ 输出达到模型长度上限，已截断。可发送「继续」让 Agent 从断点接着做。'
+    } else if (status === 'error' && result.reason === 'content_filtered') {
+      finalContent =
+        (finalContent ? finalContent + '\n\n' : '') + '> ⚠ 模型输出被内容策略拦截，任务未完成。'
+    }
   } catch (e) {
     stepsUsed = Math.max(stepsUsed, state.stepsUsed || 0)
     if (e && e.name === 'AbortError') {

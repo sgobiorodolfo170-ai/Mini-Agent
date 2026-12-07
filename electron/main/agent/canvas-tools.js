@@ -584,7 +584,8 @@ function createCanvasTools(ctx) {
     {
       name: 'canvas_capture',
       risk: 'readonly',
-      description: '截取某个帧当前的画面（PNG）。用于确认视觉结果；页面尚未绘制时会失败。',
+      description:
+        '截取某个帧当前的画面（PNG）。用于确认视觉结果；需要当前模型标记“支持视觉”，否则只返回尺寸。页面尚未绘制时会失败。',
       parameters: {
         type: 'object',
         properties: {
@@ -601,9 +602,11 @@ function createCanvasTools(ctx) {
           maxWidth: clampSize(maxWidth, 240, 2400, 960)
         })
         if (!result.ok) throw new Error(result.reason)
+        const summary = `帧 ${nodeId} 当前画面 ${result.width}×${result.height}`
+        if (!ctx.supportsVision) return `${summary}。当前模型未标记支持视觉，未返回图片。`
         return {
           content: [
-            { type: 'text', text: `帧 ${nodeId} 当前画面 ${result.width}×${result.height}` },
+            { type: 'text', text: summary },
             { type: 'image_url', image_url: { url: result.dataUrl } }
           ]
         }

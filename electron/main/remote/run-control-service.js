@@ -34,7 +34,9 @@ function createRunControl({ db, agent, events = null }) {
     const run = db.prepare('SELECT * FROM agent_runs WHERE id=?').get(runId)
     if (!run) throw remoteError('NOT_FOUND', '任务不存在', 404)
     if (
-      ['done', 'stopped', 'error', 'max_steps', 'transferred', 'interrupted'].includes(run.status)
+      ['done', 'stopped', 'error', 'max_steps', 'transferred', 'interrupted', 'truncated'].includes(
+        run.status
+      )
     )
       throw remoteError('STATE_CONFLICT', '任务已结束', 409)
     const cur = ensure(runId)

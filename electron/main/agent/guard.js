@@ -60,6 +60,23 @@ function isPathAllowed(dirs, target) {
   return !!authorizedPath(dirs, target)
 }
 
+// 工作区元数据只读：写这些路径会改坏 Git/Agent/凭据配置，且不属于任务交付物。
+// 与 Codex 的 PROTECTED_METADATA_PATH_NAMES 对齐（读仍允许）。
+const PROTECTED_METADATA_NAMES = new Set(['.git', '.agents', '.codex', '.aws'])
+
+function assertWritableMetadata(allowed) {
+  if (!allowed) return
+  const relative = path.relative(allowed.realRoot, allowed.realTarget)
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return
+  for (const part of relative.split(path.sep)) {
+    if (PROTECTED_METADATA_NAMES.has(part.toLowerCase())) {
+      const err = new Error(`工作区元数据受保护，不允许写入: ${part}`)
+      err.code = 'PROTECTED_PATH'
+      throw err
+    }
+  }
+}
+
 // 返回已解析的真实路径，调用方应使用它进行同步 I/O，避免再次跟随原始链接。
 function assertAllowed(dirs, target) {
   const allowed = authorizedPath(dirs, target)
@@ -183,6 +200,7 @@ function writeAll(fd, data) {
 function writeFileAllowed(dirs, target, content) {
   const allowed = authorizedPath(dirs, target)
   if (!allowed) return assertAllowed(dirs, target)
+  assertWritableMetadata(allowed)
   fs.mkdirSync(path.dirname(allowed.realTarget), { recursive: true })
   const current = authorizedPath(dirs, target)
   if (
@@ -204,7 +222,10 @@ function writeFileAllowed(dirs, target, content) {
 
 // 编辑必须在同一个已校验句柄上读、替换、截断和写回，不能分成两次路径 I/O。
 function updateFileAllowed(dirs, target, update) {
-  const { fd, allowed } = openAllowed(dirs, target, fs.constants.O_RDWR)
+  const allowed = authorizedPath(dirs, target)
+  if (!allowed) return assertAllowed(dirs, target)
+  assertWritableMetadata(allowed)
+  const { fd } = openAllowed(dirs, target, fs.constants.O_RDWR)
   try {
     const result = update(fs.readFileSync(fd, 'utf8'))
     const data = Buffer.from(result, 'utf8')

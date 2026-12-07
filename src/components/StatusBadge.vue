@@ -13,6 +13,7 @@ const map = {
   done: { label: '已完成', cls: 'bg-ok text-ok-ink' },
   stopped: { label: '已停止', cls: 'bg-subtle text-ink-secondary' },
   max_steps: { label: '已达步骤上限', cls: 'bg-warn text-warn-ink' },
+  truncated: { label: '输出被截断', cls: 'bg-warn text-warn-ink' },
   error: { label: '失败', cls: 'bg-bad text-bad-ink' },
   ready: { label: '已就绪', cls: 'bg-ok text-ok-ink' },
   pending: { label: '处理中', cls: 'bg-subtle text-ink-secondary' },

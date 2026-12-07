@@ -132,6 +132,36 @@ describe('检查点与恢复', () => {
     expect(storage.loadCheckpoint(db, runId)).toBeNull()
   })
 
+  it('检查点用占位符替换图片，不保存 base64', () => {
+    const runId = repos.createRun(db, { conversationId, goal: 'g' })
+    const dataUrl = 'data:image/png;base64,' + 'A'.repeat(5000)
+    expect(
+      storage.saveCheckpoint(db, runId, {
+        phase: 'tool_done',
+        step: 1,
+        messages: [
+          { role: 'system', content: 'S' },
+          { role: 'user', content: '看图' },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: '截图 10×10' },
+              { type: 'image_url', image_url: { url: dataUrl } }
+            ]
+          }
+        ],
+        pendingToolCalls: [],
+        stepsUsed: 1
+      })
+    ).toBe(true)
+    const cp = storage.loadCheckpoint(db, runId)
+    expect(cp.messages.at(-1).content).toEqual([
+      { type: 'text', text: '截图 10×10' },
+      { type: 'text', text: '（图片已省略）' }
+    ])
+    expect(JSON.stringify(cp.messages)).not.toContain('base64')
+  })
+
   it('只恢复安全边界且没有未完成工具的运行', () => {
     const safe = seedRun({
       checkpoint: {

@@ -101,6 +101,14 @@ describe('file tools honor the authorized-directory guard', () => {
     expect(fs.readFileSync(nested, 'utf8')).toBe('写入内容')
   })
 
+  it('read_file supports offset/limit with line numbers', async () => {
+    const file = path.join(dir, 'lines.txt')
+    fs.writeFileSync(file, 'l1\nl2\nl3\nl4')
+    const result = await map.read_file.handler({ path: file, offset: 2, limit: 2 })
+    expect(result).toBe('2|l2\n3|l3')
+    expect(await map.read_file.handler({ path: file, offset: 99 })).toContain('没有内容')
+  })
+
   it('rejects paths outside authorized dirs', async () => {
     await expect(map.read_file.handler({ path: 'C:\\Windows\\win.ini' })).rejects.toMatchObject({
       code: 'NOT_AUTHORIZED'
@@ -373,6 +381,38 @@ describe('edit_file does exact string replacement', () => {
     await expect(
       map.edit_file.handler({ path: 'C:\\Windows\\win.ini', oldText: 'a', newText: 'b' })
     ).rejects.toMatchObject({ code: 'NOT_AUTHORIZED' })
+  })
+})
+
+describe('apply_patch writes through the guard', () => {
+  it('adds and updates files relative to the working directory', async () => {
+    const p = path.join(dir, 'patch-target.txt')
+    fs.writeFileSync(p, 'a\nb\n')
+    const message = await map.apply_patch.handler({
+      patch: [
+        '*** Begin Patch',
+        '*** Update File: patch-target.txt',
+        '@@',
+        ' a',
+        '-b',
+        '+B',
+        '*** Add File: patch-new.txt',
+        '+new',
+        '*** End Patch'
+      ].join('\n')
+    })
+    expect(message).toContain('修改 patch-target.txt')
+    expect(message).toContain('新增 patch-new.txt')
+    expect(fs.readFileSync(p, 'utf8')).toBe('a\nB\n')
+    expect(fs.readFileSync(path.join(dir, 'patch-new.txt'), 'utf8')).toBe('new')
+  })
+
+  it('rejects protected metadata paths', async () => {
+    await expect(
+      map.apply_patch.handler({
+        patch: ['*** Begin Patch', '*** Add File: .git/config', '+x', '*** End Patch'].join('\n')
+      })
+    ).rejects.toMatchObject({ code: 'PROTECTED_PATH' })
   })
 })
 
@@ -734,7 +774,7 @@ describe('会话管理工具（session_*）', () => {
       runResult: noop,
       runCancel: noop
     })
-    expect(full).toHaveLength(51)
+    expect(full).toHaveLength(52)
     expect(Object.fromEntries(full.map((t) => [t.name, t.risk]))).toEqual({
       // 只读（25）
       list_dir: 'readonly',
@@ -762,9 +802,10 @@ describe('会话管理工具（session_*）', () => {
       run_status: 'readonly',
       run_result: 'readonly',
       mcp_list_tools: 'readonly',
-      // 常规操作（10）
+      // 常规操作（11）
       write_file: 'routine',
       edit_file: 'routine',
+      apply_patch: 'routine',
       save_memory: 'routine',
       spawn_agent: 'routine',
       run_dispatch: 'routine',

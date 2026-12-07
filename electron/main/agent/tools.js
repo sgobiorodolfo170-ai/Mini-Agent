@@ -2,6 +2,7 @@ const fs = require('fs')
 const path = require('path')
 const { execFile } = require('child_process')
 const { assertAllowed, readFileAllowed, writeFileAllowed, updateFileAllowed } = require('./guard')
+const { applyPatch } = require('./apply-patch')
 const { webSearch } = require('./web-search')
 const { createBrowserSession } = require('./browser-session')
 const { withMcpServer } = require('./mcp-client')
@@ -82,16 +83,31 @@ function defineTools(ctx) {
     {
       name: 'read_file',
       risk: 'readonly',
-      description: '读取文本文件内容（最多 20000 字符，限授权目录）',
+      description:
+        '读取文本文件内容（默认最多 20000 字符；可用 offset/limit 按行分段读取并带行号；限授权目录）',
       parameters: {
         type: 'object',
-        properties: { path: { type: 'string', description: '文件绝对路径' } },
+        properties: {
+          path: { type: 'string', description: '文件绝对路径' },
+          offset: { type: 'number', description: '可选，起始行号（1 起）' },
+          limit: { type: 'number', description: '可选，最多读取行数（默认 200，最大 2000）' }
+        },
         required: ['path']
       },
-      handler: async ({ path: p }) => {
+      handler: async ({ path: p, offset, limit }) => {
         const buf = readFileAllowed(ctx.authorizedDirs, p, 2 * 1024 * 1024)
         if (!buf) return '文件过大(>2MB)，拒绝读取'
-        return buf.toString('utf8').slice(0, 20000)
+        const text = buf.toString('utf8')
+        if (offset === undefined && limit === undefined) return text.slice(0, 20000)
+        const lines = text.split(/\r?\n/)
+        const start = Math.max(1, Math.trunc(Number(offset)) || 1)
+        const count = Math.max(1, Math.min(2000, Math.trunc(Number(limit)) || 200))
+        const selected = lines.slice(start - 1, start - 1 + count)
+        if (!selected.length) return `(第 ${start} 行之后没有内容)`
+        return selected
+          .map((line, index) => `${start + index}|${line}`)
+          .join('\n')
+          .slice(0, 20000)
       }
     },
     {
@@ -222,6 +238,25 @@ function defineTools(ctx) {
         })
         return `已替换 ${replaced} 处: ${p}`
       }
+    },
+    {
+      name: 'apply_patch',
+      risk: 'routine',
+      description:
+        '应用 Codex 风格补丁（*** Begin Patch / *** Add File / *** Update File / @@ hunk / *** End Patch），支持多文件多 hunk；路径限授权目录。先全部校验再写入，失败不留半成品。',
+      parameters: {
+        type: 'object',
+        properties: {
+          patch: { type: 'string', description: '完整补丁文本' }
+        },
+        required: ['patch']
+      },
+      handler: async ({ patch }) =>
+        applyPatch({
+          patch,
+          workingDir: ctx.workingDir,
+          authorizedDirs: ctx.authorizedDirs
+        })
     },
     {
       name: 'grep_files',

@@ -242,7 +242,10 @@ async function judgeRun(deps, runId) {
         deps.repos.updateKeyStatus(
           db,
           key.id,
-          keyScheduler.applyKeyResult(key, kind, Date.now(), { lastError })
+          keyScheduler.applyKeyResult(key, kind, Date.now(), {
+            lastError,
+            retryAfterMs: e && e.retryAfterMs
+          })
         )
         deps.repos.logKeyEvent(db, {
           apiKeyId: key.id,

@@ -808,12 +808,29 @@ function getKbStats(db, kbId) {
 
 // ---------- agent ----------
 // Run 状态机（方案四 §5.1）：终态不可逆；重试必须创建新 Run，不得原地重启。
-const RUN_TERMINAL = ['done', 'stopped', 'error', 'max_steps', 'transferred', 'interrupted']
+const RUN_TERMINAL = [
+  'done',
+  'stopped',
+  'error',
+  'max_steps',
+  'transferred',
+  'interrupted',
+  'truncated'
+]
 const RUN_ACTIVE = ['queued', 'running', 'waiting_child']
 // 允许的来源状态；未列出的转换一律拒绝。只约束本产品写库，不假设任务必经每个中间态。
 const RUN_NEXT = {
   queued: ['running', 'stopped', 'error'],
-  running: ['waiting_child', 'done', 'stopped', 'error', 'max_steps', 'transferred', 'interrupted'],
+  running: [
+    'waiting_child',
+    'done',
+    'stopped',
+    'error',
+    'max_steps',
+    'transferred',
+    'interrupted',
+    'truncated'
+  ],
   waiting_child: ['running', 'stopped', 'error', 'interrupted']
 }
 

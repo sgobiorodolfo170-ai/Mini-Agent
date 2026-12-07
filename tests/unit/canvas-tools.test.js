@@ -300,3 +300,34 @@ describe('画布工具：预览', () => {
     expect(parsed).toHaveProperty('logs')
   })
 })
+
+describe('画布工具：截图与视觉能力', () => {
+  function withFrames(supportsVision) {
+    const { ctx } = makeCtx()
+    ctx.supportsVision = supportsVision
+    ctx.frames = {
+      capture: async () => ({
+        ok: true,
+        dataUrl: 'data:image/png;base64,AAAA',
+        width: 320,
+        height: 200
+      })
+    }
+    return createCanvasTools(ctx)
+  }
+
+  it('未标记视觉时只返回文本，不把 base64 交给模型', async () => {
+    const tools = withFrames(false)
+    const result = await byName(tools, 'canvas_capture').handler({ nodeId: 'n1' })
+    expect(typeof result).toBe('string')
+    expect(result).toContain('未标记支持视觉')
+    expect(result).not.toContain('base64')
+  })
+
+  it('标记视觉时返回 text + image_url 多模态结果', async () => {
+    const tools = withFrames(true)
+    const result = await byName(tools, 'canvas_capture').handler({ nodeId: 'n1' })
+    expect(result.content[0].type).toBe('text')
+    expect(result.content[1]).toMatchObject({ type: 'image_url' })
+  })
+})

@@ -27,10 +27,26 @@ function recordRunState(db, id) {
   ).run(Date.now(), id)
 }
 
+function checkpointContent(content) {
+  if (Array.isArray(content)) {
+    // 多模态内容：保留文本，图片只留占位符。检查点不保存 base64，避免体积与泄露。
+    return content
+      .map((part) => {
+        if (part && part.type === 'text') {
+          return { type: 'text', text: String(part.text || '').slice(0, 20000) }
+        }
+        if (part && part.type === 'image_url') return { type: 'text', text: '（图片已省略）' }
+        return null
+      })
+      .filter(Boolean)
+  }
+  return String(content == null ? '' : content).slice(0, 20000)
+}
+
 function trimCheckpointMessages(messages) {
   const list = (Array.isArray(messages) ? messages : []).map((m) => ({
     role: m.role,
-    content: String(m.content == null ? '' : m.content).slice(0, 20000),
+    content: checkpointContent(m.content),
     ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
     ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {})
   }))

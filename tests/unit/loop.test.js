@@ -143,4 +143,100 @@ describe('runAgentLoop', () => {
     })
     expect(result.messages.find((m) => m.role === 'tool').content).toContain('disk full')
   })
+
+  it('marks length truncation and never executes the truncated tool calls', async () => {
+    let executed = 0
+    const result = await runAgentLoop({
+      messages: [],
+      toolMap,
+      modelCall: async () => ({
+        content: '写到一半',
+        toolCalls: [toolCall('c1', 'echo', { text: 'x' })],
+        finishReason: 'length'
+      }),
+      decide: async () => ({ allowed: true, confirmedBy: 'auto' }),
+      execute: async () => {
+        executed += 1
+        return 'should-not-run'
+      }
+    })
+    expect(result.status).toBe('truncated')
+    expect(result.reason).toBe('output_truncated')
+    expect(executed).toBe(0)
+    expect(result.messages.find((m) => m.role === 'tool').content).toContain('未执行')
+  })
+
+  it('does not execute tool calls when content is filtered', async () => {
+    const result = await runAgentLoop({
+      messages: [],
+      toolMap,
+      modelCall: async () => ({
+        content: '',
+        toolCalls: [toolCall('c1', 'echo', { text: 'x' })],
+        finishReason: 'content_filter'
+      }),
+      decide: async () => ({ allowed: true, confirmedBy: 'auto' }),
+      execute: async () => 'should-not-run'
+    })
+    expect(result.status).toBe('error')
+    expect(result.reason).toBe('content_filtered')
+  })
+
+  it('keeps a vision tool image as a follow-up user message', async () => {
+    const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }
+    let calls = 0
+    const result = await runAgentLoop({
+      messages: [],
+      toolMap,
+      supportsVision: true,
+      modelCall: async () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            content: '',
+            toolCalls: [toolCall('c1', 'echo', { text: 'shot' })],
+            finishReason: 'tool_calls'
+          }
+        }
+        return { content: '完成', toolCalls: [], finishReason: 'stop' }
+      },
+      decide: async () => ({ allowed: true, confirmedBy: 'auto' }),
+      execute: async () => ({
+        content: [{ type: 'text', text: '截图 10×10' }, image]
+      })
+    })
+    const toolMessage = result.messages.find((m) => m.role === 'tool')
+    expect(toolMessage.content).toBe('截图 10×10')
+    const visual = result.messages.find((m) => m.role === 'user' && Array.isArray(m.content))
+    expect(visual.content.some((part) => part.type === 'image_url')).toBe(true)
+  })
+
+  it('drops tool images when the model is not marked as vision capable', async () => {
+    let calls = 0
+    const result = await runAgentLoop({
+      messages: [],
+      toolMap,
+      supportsVision: false,
+      modelCall: async () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            content: '',
+            toolCalls: [toolCall('c1', 'echo', { text: 'shot' })],
+            finishReason: 'tool_calls'
+          }
+        }
+        return { content: '完成', toolCalls: [], finishReason: 'stop' }
+      },
+      decide: async () => ({ allowed: true, confirmedBy: 'auto' }),
+      execute: async () => ({
+        content: [
+          { type: 'text', text: '截图 10×10' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }
+        ]
+      })
+    })
+    expect(result.messages.find((m) => m.role === 'tool').content).toContain('未启用视觉')
+    expect(result.messages.some((m) => Array.isArray(m.content))).toBe(false)
+  })
 })

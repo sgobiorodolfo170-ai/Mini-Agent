@@ -264,6 +264,36 @@ describe('handle-based file I/O', () => {
   })
 })
 
+describe('workspace metadata write protection', () => {
+  it('blocks writes to .git/.agents/.codex/.aws but keeps reads working', () => {
+    fs.mkdirSync(path.join(root, '.git'))
+    fs.writeFileSync(path.join(root, '.git', 'config'), 'original')
+    expect(() =>
+      writeFileAllowed([root], path.join(root, '.git', 'config'), 'tampered')
+    ).toThrowError(expect.objectContaining({ code: 'PROTECTED_PATH' }))
+    expect(readFileAllowed([root], path.join(root, '.git', 'config')).toString()).toBe('original')
+
+    for (const name of ['.agents', '.codex', '.aws']) {
+      expect(() => writeFileAllowed([root], path.join(root, 'sub', name, 'x'), 'x')).toThrowError(
+        expect.objectContaining({ code: 'PROTECTED_PATH' })
+      )
+    }
+  })
+
+  it('blocks edits to protected metadata and keeps lookalike names writable', () => {
+    const p = path.join(root, '.git', 'config')
+    fs.mkdirSync(path.dirname(p), { recursive: true })
+    fs.writeFileSync(p, 'original')
+    expect(() => updateFileAllowed([root], p, (s) => s + '!')).toThrowError(
+      expect.objectContaining({ code: 'PROTECTED_PATH' })
+    )
+    expect(fs.readFileSync(p, 'utf8')).toBe('original')
+
+    expect(() => writeFileAllowed([root], path.join(root, '.gitignore'), 'ok')).not.toThrow()
+    expect(() => writeFileAllowed([root], path.join(root, '.gitkeep'), 'ok')).not.toThrow()
+  })
+})
+
 describe('classifyCommand', () => {
   it('flags destructive commands', () => {
     expect(classifyCommand('format C:').destructive).toBe(true)

@@ -29,8 +29,18 @@ function applyKeyResult(key, result, nowTs, opts = {}) {
     case 'rate_limited': {
       const n = (key.rateCount || 0) + 1
       const base = opts.baseCooldownMs || 60000
-      const cd = nowTs + Math.min(base * n, 30 * 60000)
-      return { status: 'cooldown', cooldownUntil: cd, lastError: '触发限流(429)', rateCount: n }
+      const retryAfter = Number(opts.retryAfterMs)
+      // 服务端给出 Retry-After 时以它为准（上限 24h，防异常值）；否则退回 60s×n。
+      const cooldown =
+        Number.isFinite(retryAfter) && retryAfter >= 0
+          ? Math.min(retryAfter, 24 * 60 * 60 * 1000)
+          : Math.min(base * n, 30 * 60000)
+      return {
+        status: 'cooldown',
+        cooldownUntil: nowTs + cooldown,
+        lastError: '触发限流(429)',
+        rateCount: n
+      }
     }
     case 'bad_request':
       return {

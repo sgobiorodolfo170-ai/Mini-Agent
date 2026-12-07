@@ -61,6 +61,24 @@ describe('scheduler.applyKeyResult', () => {
     expect(first.rateCount).toBe(1)
     expect(second.rateCount).toBe(2)
   })
+  it('rate_limited respects Retry-After when provided', () => {
+    const first = applyKeyResult(key('a'), 'rate_limited', now, {
+      baseCooldownMs: 60000,
+      retryAfterMs: 5000
+    })
+    expect(first.cooldownUntil).toBe(now + 5000)
+    expect(first.rateCount).toBe(1)
+  })
+  it('rate_limited caps an abnormal Retry-After at 24 hours', () => {
+    const r = applyKeyResult(key('a'), 'rate_limited', now, {
+      retryAfterMs: 30 * 24 * 60 * 60 * 1000
+    })
+    expect(r.cooldownUntil).toBe(now + 24 * 60 * 60 * 1000)
+  })
+  it('rate_limited falls back to escalation when Retry-After is absent', () => {
+    const r = applyKeyResult(key('a'), 'rate_limited', now, { baseCooldownMs: 60000 })
+    expect(r.cooldownUntil).toBe(now + 60000)
+  })
   it('cooldown caps at 30 minutes', () => {
     const r = applyKeyResult(key('a', { rateCount: 100 }), 'rate_limited', now, {
       baseCooldownMs: 60000

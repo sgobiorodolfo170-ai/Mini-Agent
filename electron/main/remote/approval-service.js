@@ -54,9 +54,15 @@ function createApprovalService({ db, timeoutMs = 300000, events = null }) {
         .get(row.run_id)
       if (
         !run ||
-        ['done', 'stopped', 'error', 'max_steps', 'transferred', 'interrupted'].includes(
-          run.status
-        ) ||
+        [
+          'done',
+          'stopped',
+          'error',
+          'max_steps',
+          'transferred',
+          'interrupted',
+          'truncated'
+        ].includes(run.status) ||
         (control && ['paused', 'stop_requested'].includes(control.control_state))
       ) {
         throw remoteError('STATE_CONFLICT', '任务当前状态不允许审批', 409)

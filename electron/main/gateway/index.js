@@ -346,7 +346,10 @@ async function startStream({ conversationId, assistantMsgId, kbIds, attachments 
         repos.updateKeyStatus(
           db,
           key.id,
-          scheduler.applyKeyResult(key, kind, Date.now(), { lastError: lastErr })
+          scheduler.applyKeyResult(key, kind, Date.now(), {
+            lastError: lastErr,
+            retryAfterMs: e && e.retryAfterMs
+          })
         )
         repos.logKeyEvent(db, { apiKeyId: key.id, kind: 'request', result: kind, detail: lastErr })
         broadcast('chat:event', {
@@ -644,6 +647,7 @@ module.exports = {
   resolveModel,
   modelParams,
   effectiveParams,
+  isVisionModel,
   retrieveKbBlocks,
   msgOut,
   safeJson
