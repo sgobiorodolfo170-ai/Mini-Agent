@@ -8,12 +8,14 @@ const browser = require('./browser')
 const tray = require('./tray')
 const shortcutsMod = require('./shortcuts')
 const updaterMod = require('./updater')
+const autoUpdateMod = require('./auto-update')
 const buildInfo = require('./build-info')
 const { registerIpc, probeAllForProvider } = require('./ipc')
 const { initProbeScheduler, stopProbeScheduler } = require('./probe-scheduler')
 const { getHub } = require('./events/hub')
 const runtimeLog = require('./runtime-log')
 const { initUpdater, getUpdater, stopUpdater } = updaterMod
+const { initAutoUpdate, stopAutoUpdate } = autoUpdateMod
 
 let forceQuit = false
 let remoteManager = null
@@ -62,6 +64,7 @@ function requestQuit() {
       run: () => {
         stopProbeScheduler()
         stopUpdater()
+        stopAutoUpdate()
       }
     },
     { name: '关闭远程服务', run: () => (remoteManager ? remoteManager.stop() : undefined) },
@@ -154,6 +157,56 @@ function readUpdateFeed(file) {
     } catch (e) {
       throw new Error('读取更新数据源失败：' + ((e && e.message) || e))
     }
+  }
+}
+
+// 安装包自动更新：只在打包后的应用里启用；开发/测试环境没有 app-update.yml，
+// 强行检查会直接抛错，因此默认关闭，MINIAGENT_FORCE_UPDATE=1 时才走 dev 配置。
+function initReleaseUpdater() {
+  try {
+    // E2E：本地 JSON 驱动同一套状态机，不触网也不真正安装。
+    if (process.env.MINIAGENT_AUTO_UPDATE_FEED) {
+      const fs = require('fs')
+      const feed = JSON.parse(fs.readFileSync(process.env.MINIAGENT_AUTO_UPDATE_FEED, 'utf8'))
+      const { createFeedUpdater } = require('./auto-update-feed')
+      initAutoUpdate({
+        updater: createFeedUpdater(feed),
+        currentVersion: app.getVersion(),
+        autoDownload: !!feed.autoDownload,
+        onState: (state) => notify.broadcast('auto-update:changed', state)
+      }).start()
+      return
+    }
+
+    const { autoUpdater } = require('electron-updater')
+    autoUpdater.autoDownload = true
+    // 退出时静默安装会和本应用的 before-quit 清理流程抢时序；统一由「重启并安装」显式触发。
+    autoUpdater.autoInstallOnAppQuit = false
+    autoUpdater.allowPrerelease = false
+    autoUpdater.allowDowngrade = false
+    autoUpdater.logger = {
+      info: (...args) => console.log('[auto-update]', ...args),
+      warn: (...args) => console.warn('[auto-update]', ...args),
+      error: (...args) => console.error('[auto-update]', ...args),
+      debug: (...args) => console.log('[auto-update]', ...args)
+    }
+
+    const enabled = app.isPackaged || process.env.MINIAGENT_FORCE_UPDATE === '1'
+    if (!enabled) {
+      initAutoUpdate({ enabled: false, currentVersion: app.getVersion() })
+      return
+    }
+    if (!app.isPackaged) autoUpdater.forceDevUpdateConfig = true
+
+    initAutoUpdate({
+      updater: autoUpdater,
+      currentVersion: app.getVersion(),
+      autoDownload: true,
+      onState: (state) => notify.broadcast('auto-update:changed', state)
+    }).start()
+  } catch (error) {
+    console.error('[auto-update] 初始化失败', error)
+    initAutoUpdate({ enabled: false, currentVersion: app.getVersion() })
   }
 }
 
@@ -297,6 +350,10 @@ if (!gotLock) {
     })
     // 测试模式默认不联网；给了离线数据源才启动，让 e2e 能覆盖真实判定链路
     if (!isTestMode || updateFeed) getUpdater().start()
+
+    // Release 安装包自动更新：打包后启动 3s 首查，之后每 6 小时一跳；
+    // 发现新版本自动后台下载，下载完成后由侧栏入口提示重启安装。
+    initReleaseUpdater()
     // Unattended smoke mode: boot fully, then report and quit cleanly.
     if (process.env.MINIAGENT_SMOKE) {
       setTimeout(() => {

@@ -12,6 +12,7 @@ const localModels = require('./rag/local-models')
 const faissIndex = require('./rag/faiss-index')
 const { getScheduler } = require('./probe-scheduler')
 const { getUpdater } = require('./updater')
+const { getAutoUpdate } = require('./auto-update')
 const { probeKey } = require('./gateway/probe')
 const { captureRegion } = require('./sys/capture')
 const { saveAttachment, isAttachmentPath, cleanupAttachments } = require('./sys/attachment-files')
@@ -1186,6 +1187,23 @@ function registerIpc(ctx) {
   h('updater:check', ({ force = true } = {}) => {
     const u = getUpdater()
     return u ? u.check({ force: !!force }) : null
+  })
+  // 安装包自动更新：state 只读缓存，check/download 触发真实流程，install 交由主进程退出安装。
+  h('auto-update:state', () => {
+    const u = getAutoUpdate()
+    return u ? u.getState() : null
+  })
+  h('auto-update:check', ({ force = true } = {}) => {
+    const u = getAutoUpdate()
+    return u ? u.check({ force: !!force }) : null
+  })
+  h('auto-update:download', () => {
+    const u = getAutoUpdate()
+    return u ? u.download() : null
+  })
+  h('auto-update:install', () => {
+    const u = getAutoUpdate()
+    return u ? u.install() : false
   })
   h('autostart:get', () => app.getLoginItemSettings().openAtLogin)
   h('autostart:set', (v) => {

@@ -254,6 +254,12 @@ function buildMain() {
       state: () => inv('updater:state'),
       check: (o) => inv('updater:check', o || {})
     },
+    autoUpdate: {
+      state: () => inv('auto-update:state'),
+      check: (o) => inv('auto-update:check', o || {}),
+      download: () => inv('auto-update:download'),
+      install: () => inv('auto-update:install')
+    },
     workspace: {
       roots: () => inv('workspace:roots'),
       list: (p) => inv('workspace:list', { path: p }),

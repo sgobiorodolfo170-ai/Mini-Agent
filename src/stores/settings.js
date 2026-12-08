@@ -44,8 +44,9 @@ export const useSettingsStore = defineStore('settings', {
       await window.api.settings.set(key, plain(value))
     },
     async saveProvider(p) {
-      await window.api.providers.save(plain(p))
+      const id = await window.api.providers.save(plain(p))
       await this.reloadProviders()
+      return id
     },
     async removeProvider(id) {
       await window.api.providers.remove(id)

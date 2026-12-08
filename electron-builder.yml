@@ -1,5 +1,12 @@
 appId: com.miniagent.desktop
 productName: Mini Agent
+# 自动更新发布源：electron-builder 用这份配置生成 resources/app-update.yml，
+# electron-updater 据此从 GitHub Releases 拉取 latest.yml 与安装包。
+publish:
+  provider: github
+  owner: sgobiorodolfo170-ai
+  repo: Mini-Agent
+  releaseType: release
 directories:
   buildResources: build
   output: dist-app
@@ -22,6 +29,8 @@ extraResources:
 electronDownload:
   mirror: https://npmmirror.com/mirrors/electron/
 win:
+  # 固定为无空格命名，保证 latest.yml 里的 url 与 GitHub Release 资产名完全一致。
+  artifactName: Mini-Agent-Setup-${version}.${ext}
   target:
     - target: nsis
       arch:

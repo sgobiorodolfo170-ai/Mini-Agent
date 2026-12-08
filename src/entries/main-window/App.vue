@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useUiStore } from '../../stores/ui'
 import { useChatStore } from '../../stores/chat'
 import { useSettingsStore } from '../../stores/settings'
@@ -8,6 +8,7 @@ import { useAgentStore } from '../../stores/agent'
 import { useProjectsStore } from '../../stores/projects'
 import { useSessionsStore } from '../../stores/sessions'
 import { useUpdaterStore } from '../../stores/updater'
+import { useAutoUpdateStore } from '../../stores/auto-update'
 import ChatView from '../../views/ChatView.vue'
 import KbView from '../../views/KbView.vue'
 import AgentView from '../../views/AgentView.vue'
@@ -29,9 +30,23 @@ const agent = useAgentStore()
 const projects = useProjectsStore()
 const sessions = useSessionsStore()
 const updater = useUpdaterStore()
+const autoUpdate = useAutoUpdateStore()
 const remote = useRemoteStore()
 const browser = useBrowserStore()
 const updateOpen = ref(false)
+const hasUpdate = computed(() => autoUpdate.shouldShow || updater.shouldShow)
+const updateTitle = computed(() => {
+  if (autoUpdate.available) {
+    if (autoUpdate.downloaded) return `更新 v${autoUpdate.version} 已就绪，点击安装`
+    if (autoUpdate.downloading)
+      return `正在下载更新 v${autoUpdate.version}（${autoUpdate.percent}%）`
+    return `发现新版本 v${autoUpdate.version}，点击查看`
+  }
+  if (autoUpdate.phase === 'error' && autoUpdate.version) {
+    return `更新 v${autoUpdate.version} 失败，点击重试`
+  }
+  return 'GitHub 有新提交（' + updater.behindText + '），点击查看'
+})
 
 const navs = [
   { key: 'chat', icon: 'chat', label: '会话' },
@@ -72,6 +87,7 @@ onMounted(async () => {
   window.api.on('agent:event', (ev) => agent.handleEvent(ev))
   window.api.on('browser:event', (ev) => browser.handleEvent(ev))
   window.api.on('updater:changed', (s) => updater.apply(s))
+  window.api.on('auto-update:changed', (s) => autoUpdate.apply(s))
   if (window.api.remote) window.api.on('remote:changed', (s) => remote.apply(s))
   window.api.on('agent:confirm', (c) => agent.pushConfirm(c))
   window.api.on('agent:confirmCancel', (c) => agent.clearConfirms(c || {}))
@@ -115,6 +131,7 @@ onMounted(async () => {
   await ui.init()
   await settings.init()
   await updater.init()
+  await autoUpdate.init()
   await chat.loadConversations()
   await kb.load()
   await agent.loadRuns()
@@ -132,10 +149,10 @@ function cycleTheme() {
   ui.setTheme(order[(order.indexOf(ui.theme) + 1) % 3])
 }
 
-// 点开更新入口时才做一次强制检查（拿到最新落后提交数），并打开详情。
+// 点开更新入口时才做一次强制检查（拿到最新版本/落后提交数），并打开详情。
 async function openUpdate() {
   updateOpen.value = true
-  await updater.check(true)
+  await Promise.all([updater.check(true), autoUpdate.check(true)])
 }
 
 // ---- 自绘标题栏（frame:false 后由渲染层接管系统标题栏） ----
@@ -258,18 +275,18 @@ async function closeWindow() {
         >
           <UiIcon name="theme" :size="20" />
         </button>
-        <!-- 更新入口：主题按钮下方，仅当 GitHub 上有本地没有的提交时出现。
+        <!-- 更新入口：主题按钮下方。安装包更新或 GitHub 新提交任一存在时出现。
            用描边而非填充底色，避免与导航选中态（brand-soft 填充）混淆 -->
         <button
-          v-if="updater.shouldShow"
+          v-if="hasUpdate"
           class="relative mt-1.5 w-12 h-[52px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-xs font-medium leading-none text-brand-ink border border-brand/45 hover:bg-brand-soft"
           data-testid="nav-update"
-          :title="'GitHub 有新提交（' + updater.behindText + '），点击查看'"
+          :title="updateTitle"
           aria-label="有可用更新"
           @click="openUpdate"
         >
           <span class="relative">
-            <UiIcon name="download" :size="20" />
+            <UiIcon :name="autoUpdate.downloaded ? 'checkCircle' : 'download'" :size="20" />
             <span
               class="absolute -right-1.5 -top-1 h-2 w-2 rounded-full bg-red-500 ring-2 ring-chrome"
               aria-hidden="true"

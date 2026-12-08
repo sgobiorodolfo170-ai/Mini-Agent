@@ -1,24 +1,25 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import StatusBadge from '../components/StatusBadge.vue'
-import UiDialog from '../components/UiDialog.vue'
+import ProviderSettings from '../components/settings/ProviderSettings.vue'
 import UiIcon from '../components/UiIcon.vue'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
+import { useAutoUpdateStore } from '../stores/auto-update'
 
 const settings = useSettingsStore()
 const ui = useUiStore()
+const autoUpdate = useAutoUpdateStore()
 
 const sections = [
-  { key: 'model', label: '模型服务' },
-  { key: 'chat', label: '会话' },
-  { key: 'models', label: '本地向量模型' },
-  { key: 'hotkeys', label: '快捷键' },
-  { key: 'agent', label: '智能任务' },
-  { key: 'browser', label: '浏览器' },
-  { key: 'appearance', label: '外观' },
-  { key: 'data', label: '数据' },
-  { key: 'logs', label: '运行日志' }
+  { key: 'model', label: '模型服务', icon: 'provider' },
+  { key: 'chat', label: '会话', icon: 'chat' },
+  { key: 'models', label: '本地向量模型', icon: 'cluster' },
+  { key: 'hotkeys', label: '快捷键', icon: 'keyboard' },
+  { key: 'agent', label: '智能任务', icon: 'agent' },
+  { key: 'browser', label: '浏览器', icon: 'globe' },
+  { key: 'appearance', label: '外观', icon: 'theme' },
+  { key: 'data', label: '数据', icon: 'db' },
+  { key: 'logs', label: '运行日志', icon: 'terminal' }
 ]
 // 当前分组持久在 ui.settingsSection
 const section = computed({
@@ -193,222 +194,6 @@ watch(
     if (v) syncFromStore()
   }
 )
-
-// ---------- 供应商编辑（F11）：草稿与保存边界清晰，脏数据离开需确认 ----------
-const editingId = ref(null)
-const draft = ref(null)
-const draftOrigin = ref('')
-const urlError = computed(() => {
-  if (!draft.value) return ''
-  const v = (draft.value.baseUrl || '').trim()
-  if (!v) return '请填写服务地址'
-  if (!/^https?:\/\/\S+/i.test(v)) return '地址需以 http(s):// 开头'
-  return ''
-})
-const draftDirty = computed(
-  () => !!draft.value && JSON.stringify(draft.value) !== draftOrigin.value
-)
-const showAdvanced = ref(false)
-const keyForm = ref({ label: '', secret: '' })
-const keyTarget = ref(null)
-const newModel = ref('')
-const pulled = ref([]) // 拉取到的候选模型 [{id, vision, checked}]，勾选后手动添加
-const pickModel = ref('')
-// API Keys 显示/隐藏：按供应商记忆，默认展示
-const keysHidden = ref({})
-function keysVisible(pid) {
-  return !keysHidden.value[pid]
-}
-function toggleKeys(pid) {
-  keysHidden.value = { ...keysHidden.value, [pid]: !keysHidden.value[pid] }
-}
-
-// 新建供应商：先进入未保存编辑态，取消不落库（F11，不再生成 https:// 占位记录）
-const creating = ref(false)
-const createForm = ref({ name: '', baseUrl: '' })
-const createUrlError = computed(() => {
-  const v = (createForm.value.baseUrl || '').trim()
-  if (!v) return '请填写服务地址'
-  if (!/^https?:\/\/\S+/i.test(v))
-    return '地址需以 http(s):// 开头，例如 https://api.example.com/v1'
-  return ''
-})
-
-async function startEdit(p) {
-  if (editingId.value && editingId.value !== p.id && draftDirty.value) {
-    const ok = await ui.confirm({
-      title: '放弃未保存的更改',
-      message: '当前供应商的修改尚未保存。',
-      impact: '离开将丢失这些更改；可先「保存供应商」再切换。',
-      confirmText: '放弃更改'
-    })
-    if (!ok) return
-  }
-  editingId.value = p.id
-  // 深拷贝：模型参数（maxTokens/maxChars）与视觉标记都在草稿内编辑
-  draft.value = JSON.parse(JSON.stringify({ ...p, models: p.models || [] }))
-  draftOrigin.value = JSON.stringify(draft.value)
-  pulled.value = []
-  pickModel.value = ''
-  newModel.value = ''
-  keyForm.value = { label: '', secret: '' }
-  paramTarget.value = ''
-}
-async function closeEdit() {
-  if (draftDirty.value) {
-    const ok = await ui.confirm({
-      title: '放弃未保存的更改',
-      message: '当前供应商的修改尚未保存。',
-      impact: '收起将丢失这些更改；可先「保存供应商」再收起。',
-      confirmText: '放弃更改'
-    })
-    if (!ok) return
-  }
-  editingId.value = null
-  draft.value = null
-  keyTarget.value = null
-}
-async function saveEdit() {
-  if (!draft.value) return
-  if (urlError.value) {
-    ui.toast(urlError.value, 'warn')
-    return
-  }
-  const d = draft.value
-  try {
-    await settings.saveProvider({
-      id: d.id,
-      name: d.name,
-      baseUrl: d.baseUrl,
-      rotationStrategy: d.rotationStrategy,
-      probeIntervalMin: Number(d.probeIntervalMin) || 30,
-      probeModel: d.probeModel || null,
-      enabled: d.enabled,
-      models: d.models
-    })
-    editingId.value = null
-    draft.value = null
-    keyTarget.value = null
-    ui.toast('供应商已保存', 'success')
-  } catch (e) {
-    ui.toast('保存失败：' + String((e && e.message) || e), 'error')
-  }
-}
-async function openCreate() {
-  createForm.value = { name: '新供应商', baseUrl: '' }
-  creating.value = true
-}
-async function submitCreate() {
-  if (!createForm.value.name.trim()) {
-    ui.toast('请填写供应商名称', 'warn')
-    return
-  }
-  if (createUrlError.value) {
-    ui.toast(createUrlError.value, 'warn')
-    return
-  }
-  try {
-    await settings.saveProvider({
-      name: createForm.value.name.trim(),
-      baseUrl: createForm.value.baseUrl.trim(),
-      models: []
-    })
-    creating.value = false
-    ui.toast('供应商已创建，可继续添加 Key 和模型', 'success')
-  } catch (e) {
-    ui.toast('创建失败：' + String((e && e.message) || e), 'error')
-  }
-}
-
-// 统一入口：勾选的候选 → 下拉选中 → 手动输入，按此顺序取值批量添加（去重）
-function addSelected() {
-  if (!draft.value) return
-  const chosen = pulled.value.filter((m) => m.checked).map((m) => m.id)
-  if (!chosen.length && pickModel.value) chosen.push(pickModel.value)
-  const manual = newModel.value.trim()
-  if (!chosen.length && manual) chosen.push(manual)
-  for (const id of chosen) {
-    if (!draft.value.models.find((m) => m.id === id)) draft.value.models.push({ id, vision: false })
-  }
-  pulled.value.forEach((m) => (m.checked = false))
-  pickModel.value = ''
-  newModel.value = ''
-}
-async function pullModels() {
-  if (!draft.value) return
-  try {
-    const ms = await settings.fetchModels(draft.value.id, draft.value.baseUrl)
-    const known = new Map(draft.value.models.map((m) => [m.id, m.vision]))
-    pulled.value = ms.map((m) => ({ id: m.id, vision: known.get(m.id) || false, checked: false }))
-    pickModel.value = ''
-    ui.toast(`拉取到 ${ms.length} 个模型，勾选后点「添加」`, 'success')
-  } catch (e) {
-    ui.toast(String((e && e.message) || e), 'error')
-  }
-}
-
-// ---------- Key 管理（F04：删除确认；F11：保存成功后状态可见） ----------
-async function addKeyTo(pid) {
-  if (!keyForm.value.secret.trim()) {
-    ui.toast('请填写 Key', 'warn')
-    return
-  }
-  try {
-    await settings.addKey({
-      providerId: pid,
-      label: keyForm.value.label.trim(),
-      secret: keyForm.value.secret.trim()
-    })
-    keyForm.value = { label: '', secret: '' }
-    ui.toast('Key 已加密保存', 'success')
-  } catch (e) {
-    ui.toast('Key 保存失败：' + String((e && e.message) || e), 'error')
-  }
-}
-async function removeKey(k, p) {
-  const ok = await ui.confirm({
-    title: '删除 API Key',
-    message: `删除供应商「${p.name}」的 Key「${k.label || k.id.slice(0, 8)}」？`,
-    impact: '删除后调度将跳过这把 Key，不影响其他 Key。',
-    confirmText: '删除'
-  })
-  if (!ok) return
-  try {
-    await settings.removeKey(k.id)
-    ui.toast('Key 已删除', 'success')
-  } catch (e) {
-    ui.toast('删除失败：' + String((e && e.message) || e), 'error')
-  }
-}
-async function removeProvider(p) {
-  const ok = await ui.confirm({
-    title: '删除供应商',
-    message: `删除供应商「${p.name}」？`,
-    impact: `将同时移除其 ${p.keys.length} 把 Key 与模型配置；正在使用它的会话将回退到默认服务。`,
-    confirmText: '删除'
-  })
-  if (!ok) return
-  try {
-    await settings.removeProvider(p.id)
-    if (editingId.value === p.id) {
-      editingId.value = null
-      draft.value = null
-    }
-    ui.toast('供应商已删除', 'success')
-  } catch (e) {
-    ui.toast('删除失败：' + String((e && e.message) || e), 'error')
-  }
-}
-async function probeAll(p) {
-  ui.toast('正在探测全部 Key…')
-  try {
-    const r = await settings.probeAll(p.id)
-    const okN = r.filter((x) => x.ok).length
-    ui.toast(`探测完成：${okN}/${r.length} 可用`, okN ? 'success' : 'warn')
-  } catch (e) {
-    ui.toast('探测失败：' + String((e && e.message) || e), 'error')
-  }
-}
 
 // ---------- 本地嵌入模型（知识库 RAG 本地向量） ----------
 const kbEmbedCpuLevel = ref('low')
@@ -739,30 +524,6 @@ async function importData() {
   }
 }
 
-// 模型参数编辑（模型级：最大输出长度与上下文上限）
-// 参数属于供应商草稿的一部分，跟随「保存供应商」一并落库，保持单一保存边界。
-const paramTarget = ref('') // 当前展开的模型条目标识：providerId + '/' + modelId
-function paramKey(p, id) {
-  return `${p.id}/${id}`
-}
-function openParamEditor(p, id) {
-  const key = paramKey(p, id)
-  paramTarget.value = paramTarget.value === key ? '' : key
-}
-function modelParam(m, field) {
-  const v = m && m[field]
-  return v === undefined || v === null ? '' : v
-}
-function setModelParam(m, field, value) {
-  if (!m) return
-  const n = value === '' || value === null ? null : Number(value)
-  m[field] = Number.isFinite(n) && n > 0 ? n : null
-}
-function setModelFlag(m, field, value) {
-  if (!m) return
-  m[field] = !!value
-}
-
 // ---------- 运行日志 ----------
 // 日志由主进程写入 userData/logs/runtime.log，这里只读最近 500 条；
 // 打开分组时拉取一次，自动刷新开启时每 2 秒轮询（只在当前分组运行）。
@@ -854,6 +615,7 @@ const eventLabels = {
   'kb:progress': '知识库进度',
   'app:notice': '应用通知',
   'updater:changed': '更新状态',
+  'auto-update:changed': '安装包更新',
   'remote:changed': '远程控制'
 }
 function logDisplayMessage(e) {
@@ -997,26 +759,36 @@ async function openLogFolder() {
   <div class="h-full flex min-w-0 bg-panel">
     <!-- 分组导航（F10）：任一分组一次点击可达 -->
     <nav
-      class="shrink-0 bg-panel p-3 space-y-1"
+      class="shrink-0 bg-panel p-3 overflow-y-auto"
       :style="{ width: ui.chatListWidth + 'px' }"
       aria-label="设置分组"
     >
-      <div class="px-2 pb-2 text-base font-semibold text-ink-primary">设置</div>
-      <button
-        v-for="s in sections"
-        :key="s.key"
-        :data-testid="'settings-section-' + s.key"
-        class="w-full h-10 rounded-lg px-3 text-left text-sm flex items-center"
-        :class="
-          section === s.key
-            ? 'bg-panel text-brand-ink font-medium'
-            : 'text-ink-secondary hover:bg-surface'
-        "
-        :aria-current="section === s.key ? 'true' : undefined"
-        @click="section = s.key"
-      >
-        {{ s.label }}
-      </button>
+      <div class="px-2 pb-3 mb-1 border-b border-line-subtle">
+        <div class="text-base font-semibold text-ink-primary">设置</div>
+        <div class="mt-0.5 text-[11px] text-ink-muted">偏好与本地数据</div>
+      </div>
+      <div class="space-y-0.5">
+        <button
+          v-for="s in sections"
+          :key="s.key"
+          :data-testid="'settings-section-' + s.key"
+          class="w-full h-10 rounded-lg px-3 text-left text-sm flex items-center gap-2.5 border"
+          :class="
+            section === s.key
+              ? 'bg-surface text-ink-primary font-medium border-line-subtle shadow-sm'
+              : 'border-transparent text-ink-secondary hover:bg-surface'
+          "
+          :aria-current="section === s.key ? 'true' : undefined"
+          @click="section = s.key"
+        >
+          <UiIcon
+            :name="s.icon"
+            :size="17"
+            :class="section === s.key ? 'text-brand' : 'text-ink-muted'"
+          />
+          <span class="truncate">{{ s.label }}</span>
+        </button>
+      </div>
     </nav>
 
     <div class="flex-1 min-w-0 m-3 chat-surface overflow-hidden flex flex-col">
@@ -1080,7 +852,7 @@ async function openLogFolder() {
 
               <div class="flex items-center justify-between gap-3 border-t border-line-subtle pt-3">
                 <p class="text-xs text-ink-muted">
-                  最大输出长度与上下文上限属于模型自身参数，请到「模型服务 → 编辑供应商 →
+                  最大输出长度与上下文上限属于模型自身参数，请到「模型服务 → 供应商 →
                   模型参数」中按模型配置。
                 </p>
                 <button
@@ -1094,363 +866,9 @@ async function openLogFolder() {
             </div>
           </section>
 
-          <!-- 模型服务 -->
+          <!-- 模型服务：列表与供应商详情由 ProviderSettings 统一承载 -->
           <section v-show="section === 'model'" class="space-y-4">
-            <h2 class="text-base font-semibold">模型服务</h2>
-            <p class="text-xs text-ink-muted">
-              先添加供应商并保存，再添加
-              Key、拉取模型；每个模型的输出长度与上下文上限在该卡片的「模型参数」中配置。会话使用哪个服务与模型，在「会话」选项卡中按会话选择。
-            </p>
-
-            <div
-              v-for="p in settings.providers"
-              :key="p.id"
-              class="card overflow-hidden"
-              data-testid="provider-card"
-            >
-              <div class="px-4 py-3 flex items-center gap-3">
-                <span class="font-medium text-sm shrink-0" data-testid="provider-name">{{
-                  p.name
-                }}</span>
-                <StatusBadge :status="p.enabled ? 'ok' : 'unknown'" />
-                <span class="text-xs text-ink-muted truncate flex-1" :title="p.baseUrl">{{
-                  p.baseUrl
-                }}</span>
-                <span class="text-xs text-ink-muted shrink-0"
-                  >{{ p.keys.length }} 把 Key · {{ (p.models || []).length }} 个模型</span
-                >
-                <button
-                  class="text-sm text-link hover:underline shrink-0 px-2 py-1"
-                  title="配置供应商"
-                  @click="editingId === p.id ? closeEdit() : startEdit(p)"
-                >
-                  编辑
-                </button>
-                <button
-                  class="text-sm text-red-600 hover:underline shrink-0 px-2 py-1"
-                  @click="removeProvider(p)"
-                >
-                  删除
-                </button>
-              </div>
-
-              <div
-                v-if="editingId === p.id && draft"
-                class="px-4 pb-4 space-y-3 border-t border-line-subtle pt-3"
-              >
-                <div class="grid grid-cols-2 gap-3">
-                  <label>
-                    <span class="field-label">名称</span>
-                    <input v-model="draft.name" data-testid="p-name" class="field-input" />
-                  </label>
-                  <label>
-                    <span class="field-label">服务地址</span>
-                    <input
-                      v-model="draft.baseUrl"
-                      data-testid="p-url"
-                      placeholder="https://api.example.com/v1"
-                      class="field-input"
-                      :aria-invalid="!!urlError"
-                    />
-                    <span v-if="urlError" class="field-error">
-                      <UiIcon name="warn" :size="12" />
-                      {{ urlError }}
-                    </span>
-                  </label>
-                </div>
-
-                <details
-                  :open="showAdvanced"
-                  class="text-sm"
-                  @toggle="showAdvanced = $event.target.open"
-                >
-                  <summary class="cursor-pointer select-none text-ink-secondary">
-                    高级参数（调度策略、探测）
-                  </summary>
-                  <div class="grid grid-cols-3 gap-3 mt-2">
-                    <label>
-                      <span class="field-label">调度策略</span>
-                      <select v-model="draft.rotationStrategy" class="field-input">
-                        <option value="failover">故障转移</option>
-                        <option value="round_robin">轮询</option>
-                      </select>
-                    </label>
-                    <label>
-                      <span class="field-label">探测间隔（分钟）</span>
-                      <input v-model="draft.probeIntervalMin" type="number" class="field-input" />
-                    </label>
-                    <label>
-                      <span class="field-label">探测用模型</span>
-                      <input
-                        v-model="draft.probeModel"
-                        placeholder="默认用第一个模型"
-                        class="field-input"
-                      />
-                    </label>
-                  </div>
-                </details>
-
-                <label class="flex items-center gap-2 text-sm">
-                  <input v-model="draft.enabled" type="checkbox" />
-                  <span>启用该供应商（停用后调度不再使用它）</span>
-                </label>
-
-                <div>
-                  <span class="field-label">模型列表（勾选＝支持视觉）</span>
-                  <div class="flex flex-wrap gap-1.5 mt-1.5">
-                    <span
-                      v-for="(m, i) in draft.models"
-                      :key="m.id"
-                      data-testid="model-chip"
-                      class="inline-flex items-center gap-1 px-2 h-8 rounded-lg bg-subtle text-xs"
-                    >
-                      <input v-model="m.vision" type="checkbox" title="支持视觉" />
-                      <span>{{ m.id }}</span>
-                      <button
-                        class="icon-btn-sm !w-5 !h-5"
-                        :title="'模型参数：' + m.id"
-                        :aria-label="'配置模型参数 ' + m.id"
-                        :aria-expanded="paramTarget === paramKey(p, m.id) ? 'true' : 'false'"
-                        @click="openParamEditor(p, m.id)"
-                      >
-                        <UiIcon name="settings" :size="12" />
-                      </button>
-                      <button
-                        class="icon-btn-sm !w-5 !h-5"
-                        :aria-label="'移除模型 ' + m.id"
-                        @click="draft.models.splice(i, 1)"
-                      >
-                        <UiIcon name="close" :size="12" />
-                      </button>
-                    </span>
-                    <span v-if="!draft.models.length" class="text-xs text-ink-muted"
-                      >还没有模型，拉取或手动添加</span
-                    >
-                  </div>
-
-                  <!-- 模型参数：最大输出长度与上下文上限（按模型保存） -->
-                  <div
-                    v-for="m in draft.models.filter((x) => paramTarget === paramKey(p, x.id))"
-                    :key="'param-' + m.id"
-                    class="mt-2 rounded-lg border border-line-subtle bg-subtle p-3 space-y-2"
-                    data-testid="model-params"
-                  >
-                    <div class="text-xs text-ink-secondary">模型参数 · {{ m.id }}</div>
-                    <div class="grid grid-cols-3 gap-3">
-                      <label>
-                        <span class="field-label !text-xs">最大输出长度</span>
-                        <input
-                          :value="modelParam(m, 'maxTokens')"
-                          type="number"
-                          min="1"
-                          placeholder="默认"
-                          data-testid="model-max-tokens"
-                          class="field-input !h-8 text-xs"
-                          @input="setModelParam(m, 'maxTokens', $event.target.value)"
-                        />
-                        <span class="field-help !mt-0.5">max_tokens，留空用服务端默认</span>
-                      </label>
-                      <label>
-                        <span class="field-label !text-xs">上下文上限（字符）</span>
-                        <input
-                          :value="modelParam(m, 'maxChars')"
-                          type="number"
-                          min="1"
-                          placeholder="默认 12000"
-                          data-testid="model-max-chars"
-                          class="field-input !h-8 text-xs"
-                          @input="setModelParam(m, 'maxChars', $event.target.value)"
-                        />
-                        <span class="field-help !mt-0.5">历史消息进入请求的字符预算</span>
-                      </label>
-                      <label>
-                        <span class="field-label !text-xs">上下文窗口（tokens）</span>
-                        <input
-                          :value="modelParam(m, 'contextWindow')"
-                          type="number"
-                          min="1"
-                          placeholder="如 128000"
-                          data-testid="model-context-window"
-                          class="field-input !h-8 text-xs"
-                          @input="setModelParam(m, 'contextWindow', $event.target.value)"
-                        />
-                        <span class="field-help !mt-0.5">与字符上限取较小值</span>
-                      </label>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-4 text-xs text-ink-secondary">
-                      <label class="flex items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          :checked="m.tools !== false"
-                          data-testid="model-tools"
-                          @change="setModelFlag(m, 'tools', $event.target.checked)"
-                        />
-                        支持工具调用
-                      </label>
-                      <label class="flex items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          :checked="m.reasoning === true"
-                          data-testid="model-reasoning"
-                          @change="setModelFlag(m, 'reasoning', $event.target.checked)"
-                        />
-                        推理模型
-                      </label>
-                    </div>
-                    <div class="flex justify-end">
-                      <button class="btn-secondary !h-7 !px-2 text-xs" @click="paramTarget = ''">
-                        收起
-                      </button>
-                    </div>
-                  </div>
-
-                  <div class="flex gap-2 mt-2">
-                    <select
-                      v-if="pulled.length"
-                      v-model="pickModel"
-                      data-testid="model-pick"
-                      class="field-input flex-1"
-                    >
-                      <option value="">从拉取的模型中选择…</option>
-                      <option v-for="m in pulled" :key="m.id" :value="m.id">{{ m.id }}</option>
-                    </select>
-                    <input
-                      v-else
-                      v-model="newModel"
-                      placeholder="模型 ID"
-                      data-testid="model-input"
-                      class="field-input flex-1"
-                      @keydown.enter="addSelected"
-                    />
-                    <button class="btn-secondary" data-testid="model-add" @click="addSelected">
-                      添加
-                    </button>
-                    <button class="btn-secondary" data-testid="model-pull" @click="pullModels">
-                      拉取模型
-                    </button>
-                  </div>
-                  <div
-                    v-if="pulled.length"
-                    class="mt-2 max-h-40 overflow-y-auto rounded-lg border border-line-subtle divide-y divide-line-subtle"
-                  >
-                    <label
-                      v-for="m in pulled"
-                      :key="m.id"
-                      data-testid="pulled-item"
-                      class="flex items-center gap-2 px-2 py-1.5 cursor-pointer hover:bg-subtle text-xs"
-                    >
-                      <input v-model="m.checked" type="checkbox" />
-                      <span class="truncate" :title="m.id">{{ m.id }}</span>
-                      <span v-if="m.vision" class="text-ink-muted">已在列表</span>
-                    </label>
-                  </div>
-                </div>
-
-                <div class="space-y-2">
-                  <div class="flex items-center gap-2">
-                    <span class="field-label !mb-0 flex-1"
-                      >API Keys（DPAPI 加密存储，添加后立即生效）</span
-                    >
-                    <button
-                      class="btn-compact btn-secondary"
-                      data-testid="k-toggle-visible"
-                      :title="keysVisible(p.id) ? '隐藏 API Keys' : '显示 API Keys'"
-                      :aria-label="keysVisible(p.id) ? '隐藏 API Keys' : '显示 API Keys'"
-                      :aria-pressed="keysVisible(p.id) ? 'false' : 'true'"
-                      @click="toggleKeys(p.id)"
-                    >
-                      <UiIcon :name="keysVisible(p.id) ? 'eye' : 'eyeOff'" :size="14" />
-                    </button>
-                    <button
-                      class="btn-compact btn-secondary"
-                      data-testid="k-probe-all"
-                      @click="probeAll(p)"
-                    >
-                      一键探测
-                    </button>
-                    <button
-                      class="btn-compact btn-secondary"
-                      data-testid="k-add-toggle"
-                      @click="keyTarget = keyTarget === p.id ? null : p.id"
-                    >
-                      {{ keyTarget === p.id ? '收起' : '添加 Key' }}
-                    </button>
-                  </div>
-                  <div v-if="keyTarget === p.id" class="flex gap-2">
-                    <input
-                      v-model="keyForm.label"
-                      data-testid="k-label"
-                      placeholder="备注（可选）"
-                      aria-label="Key 备注"
-                      class="field-input !w-36"
-                    />
-                    <input
-                      v-model="keyForm.secret"
-                      data-testid="k-secret"
-                      placeholder="sk-..."
-                      type="password"
-                      aria-label="Key 密钥"
-                      class="field-input flex-1"
-                      @keydown.enter="addKeyTo(p.id)"
-                    />
-                    <button class="btn-primary !h-9" data-testid="k-save" @click="addKeyTo(p.id)">
-                      保存
-                    </button>
-                  </div>
-                  <template v-if="keysVisible(p.id)">
-                    <div
-                      v-for="k in p.keys"
-                      :key="k.id"
-                      class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-subtle text-sm"
-                    >
-                      <StatusBadge :status="k.status" data-testid="key-status" />
-                      <span class="flex-1 truncate">{{ k.label || k.id.slice(0, 8) }}</span>
-                      <span
-                        v-if="k.lastError"
-                        class="text-ink-muted truncate max-w-[180px]"
-                        :title="k.lastError"
-                      >
-                        {{ k.lastError }}
-                      </span>
-                      <button
-                        class="text-sm text-link hover:underline"
-                        @click="settings.probeKey(k.id)"
-                      >
-                        探测
-                      </button>
-                      <button class="text-sm text-red-600 hover:underline" @click="removeKey(k, p)">
-                        删除
-                      </button>
-                    </div>
-                  </template>
-                  <div v-else class="px-2.5 py-1.5 text-xs text-ink-muted">
-                    API Keys 已隐藏（{{ p.keys.length }} 把）
-                  </div>
-                </div>
-
-                <div class="flex justify-end gap-2 pt-1">
-                  <button class="btn-secondary" data-testid="p-cancel" @click="closeEdit">
-                    取消
-                  </button>
-                  <button
-                    class="btn-secondary !h-9"
-                    :disabled="!!urlError"
-                    data-testid="p-save"
-                    @click="saveEdit"
-                  >
-                    保存供应商
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <button
-              class="w-full py-2.5 rounded-xl text-sm border border-dashed border-line-control text-ink-secondary hover:border-brand hover:text-brand-ink"
-              data-testid="provider-add"
-              @click="openCreate"
-            >
-              + 添加供应商
-            </button>
+            <ProviderSettings />
           </section>
 
           <!-- 快捷键 -->
@@ -1942,6 +1360,34 @@ async function openLogFolder() {
               >
               · {{ settings.info.driver }} · 数据目录 {{ settings.info.dataDir }}
             </div>
+            <div class="flex items-center gap-2 text-xs flex-wrap" data-testid="settings-update">
+              <button
+                class="btn-secondary !h-8 text-xs"
+                :disabled="autoUpdate.busy || autoUpdate.downloading"
+                @click="autoUpdate.check(true)"
+              >
+                <UiIcon name="refresh" :size="14" />
+                {{ autoUpdate.busy ? '检查中…' : '检查更新' }}
+              </button>
+              <span v-if="!autoUpdate.enabled" class="text-ink-muted">
+                开发环境未启用安装包更新
+              </span>
+              <span v-else-if="autoUpdate.downloaded" class="text-brand-ink">
+                v{{ autoUpdate.version }} 已下载，重启后安装
+              </span>
+              <span v-else-if="autoUpdate.downloading" class="text-brand-ink">
+                正在下载 v{{ autoUpdate.version }}（{{ autoUpdate.percent }}%）
+              </span>
+              <span v-else-if="autoUpdate.available" class="text-brand-ink">
+                发现新版本 v{{ autoUpdate.version }}
+              </span>
+              <span v-else-if="autoUpdate.phase === 'up-to-date'" class="text-ink-muted">
+                已是最新版本
+              </span>
+              <span v-else-if="autoUpdate.error" class="text-warn-ink break-words">
+                {{ autoUpdate.error }}
+              </span>
+            </div>
           </section>
 
           <!-- 运行日志：主进程控制台 + 事件中枢 + 显式业务日志 -->
@@ -2108,35 +1554,5 @@ async function openLogFolder() {
         </div>
       </div>
     </div>
-
-    <!-- 新建供应商对话框（F11）：取消不落库 -->
-    <UiDialog :open="creating" title="添加供应商" width="480px" @close="creating = false">
-      <div class="space-y-4">
-        <label class="block">
-          <span class="field-label">名称</span>
-          <input v-model="createForm.name" data-testid="p-name" class="field-input" />
-        </label>
-        <label class="block">
-          <span class="field-label">服务地址</span>
-          <input
-            v-model="createForm.baseUrl"
-            data-testid="p-url"
-            placeholder="https://api.example.com/v1"
-            class="field-input"
-            :aria-invalid="!!createUrlError"
-            @keydown.enter="submitCreate"
-          />
-          <span v-if="createUrlError" class="field-error">
-            <UiIcon name="warn" :size="12" />
-            {{ createUrlError }}
-          </span>
-          <span class="field-help">OpenAI 兼容接口地址，例如 https://api.example.com/v1</span>
-        </label>
-      </div>
-      <template #footer>
-        <button class="btn-secondary" @click="creating = false">取消</button>
-        <button class="btn-primary" data-testid="p-create" @click="submitCreate">创建</button>
-      </template>
-    </UiDialog>
   </div>
 </template>

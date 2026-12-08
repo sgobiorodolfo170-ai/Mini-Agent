@@ -1,22 +1,26 @@
 {
   "name": "miniagent",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Windows 桌面个人 AI 助理（自用）",
   "main": "out/main/index.js",
   "author": "miniagent",
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "clean": "node scripts/clean.js out dist-app",
+    "clean:out": "node scripts/clean.js out",
+    "clean:dist": "node scripts/clean.js dist-app",
+    "build": "npm run clean:out && electron-vite build",
     "start": "electron-vite preview",
-    "dist": "electron-vite build && electron-builder --win nsis",
+    "dist": "npm run clean && electron-vite build && electron-builder --win nsis",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage --no-file-parallelism",
     "test:e2e": "vitest run --config vitest.e2e.config.mjs",
     "test:e2e:mock": "vitest run --config vitest.e2e.config.mjs --exclude \"e2e/real-provider.spec.js\"",
     "test:e2e:mobile": "vitest run --config vitest.e2e.config.mjs e2e/mobile.spec.js e2e/mobile-sync.spec.js",
     "lint": "eslint src electron tests e2e --no-warn-ignored",
-    "format": "prettier --check ."
+    "format": "prettier --check .",
+    "dist:publish": "npm run clean && electron-vite build && electron-builder --win nsis --publish always"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",
@@ -50,6 +54,7 @@
     "@fastify/cookie": "^11.1.5",
     "@fastify/static": "^10.1.12",
     "@xyflow/vue": "2.0.3",
+    "electron-updater": "^6.8.11",
     "faiss-node": "^0.5.1",
     "fastify": "^5.12.8",
     "node-forge": "^1.4.3",

@@ -3,7 +3,7 @@
 Windows 桌面个人 AI 助理（自用）：主窗口多会话对话 · 多 Key 管理 · 托盘/快捷唤起 · 划词 · 截屏问 AI · 本地知识库（RAG，支持本地离线嵌入） · 内置多标签浏览器与 Agent 接管 · Agent 工具调用、自动编排计划确认、任务依赖图、Worktree 隔离与断点恢复 · 手机远程访问与审批（权限四档对齐）。
 
 - **技术栈**：Electron + Vue 3 + Vite + Pinia + Tailwind；主进程 Node.js，存储 SQLite（node:sqlite 内置模块），知识库向量检索 faiss-node（本地嵌入走 onnxruntime-node + BGE 中文模型，可一键下载；远程嵌入走 OpenAI 兼容 /embeddings），Key 用 safeStorage（DPAPI）加密。
-- **当前阶段**：Dev 预发布 v0.1.2：四级权限模型、命令沙箱（专用账号 + 联网档）、目录授权与远程对齐已落地。质量基线：1257 单测 / 112 文件全过、mock E2E 42 文件 / 165 项、覆盖率 76.01% / 72.27% / 79.30%、lint 0。
+- **当前阶段**：Dev v0.1.3（待发布）：四级权限模型、命令沙箱（专用账号 + 联网档）、目录授权与远程对齐已落地；自动更新（electron-updater + GitHub Releases）已接入，v0.1.3 本身需手动安装，之后版本可在应用内下载并重启安装。质量基线：1275 单测 / 114 文件全过、mock E2E 覆盖更新入口、lint 0。
 - **版号规则**：`v0.1.0` 是首个 Dev 发布基线；后续 Dev 小版本从 `0.1.1`、`0.1.2` 继续递增。此前的 `1.x` 仅作为内部迭代历史，不再作为当前发布版号。
 - **安装包**：GitHub Releases [`v0.1.2`](https://github.com/sgobiorodolfo170-ai/Mini-Agent/releases/tag/v0.1.2)（Dev 预发布，未签名）。电脑操作（UIA）需要 .NET 10 Windows Desktop Runtime。
 
@@ -15,6 +15,7 @@ Windows 桌面个人 AI 助理（自用）：主窗口多会话对话 · 多 Key
 | [技术设计](docs/技术设计.md) | 架构、关键流程、数据模型、IPC 接口、安全设计、远程接入、M0 技术验证清单 | v1.6 |
 | [开发计划](docs/开发计划.md) | M0–M5 任务拆解、验收标准、后续增量、开放问题跟进 | v0.5 |
 | [完成报告](docs/完成报告.md) | 交付总览、里程碑实现、缺陷修复、修订历史 | v0.1.2 |
+| [自动更新](docs/自动更新.md) | electron-updater 链路、发版流程、签名与故障排查 | 已接入（v0.1.3） |
 | [内置浏览器研发契约](docs/内置浏览器研发契约.md) | 浏览器状态、IPC、Agent 工具、安全边界、回滚与限制 | v1.0 |
 | [四级权限模型落地方案](docs/四级权限模型落地方案-2026-11-27.md) | 四级权限模型决策（D1–D7）与实施记录 | 已实施 |
 | [项目沙箱机制引入方案](docs/项目沙箱机制引入方案-2026-11-28.md) | 命令沙箱设计与阶段 0–3 实施记录、真机验证、已知边界与遗留 | 已实施 |
@@ -30,4 +31,5 @@ Windows 桌面个人 AI 助理（自用）：主窗口多会话对话 · 多 Key
 - 平台：Windows 10+ / Win11；
 - 模型接入：OpenAI 兼容协议，多 Key 故障转移/轮询；
 - 质量基线：`npm run format`、`npm run lint`（`src` / `electron` / `tests`）、`npm test`、`npm run test:e2e:mock`、`npm run test:e2e:mobile`；
+- 构建/打包：每次先清理旧产物，`npm run build` 会清理 `out/`，`npm run dist` / `dist:publish` 会清理 `out/` 与 `dist-app/`；手工清理用 `npm run clean`，详见 [AGENTS.md](AGENTS.md)；
 - 数据：全本地 SQLite，局域网设备同步（远程访问支持公用网络配置文件，监听仍限局域网网段）；无遥测、无账号。

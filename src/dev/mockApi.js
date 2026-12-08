@@ -1276,6 +1276,25 @@ function install() {
       }),
       check: () => api.updater.state()
     },
+    // 浏览器预览：模拟「发现新版本、等待手动下载」，方便核对自动更新卡片与进度条样式。
+    autoUpdate: {
+      state: () => ({
+        enabled: true,
+        autoDownload: false,
+        phase: 'available',
+        currentVersion: '0.1.2',
+        version: '0.1.3',
+        releaseName: 'Mini Agent v0.1.3',
+        releaseNotes: '· 接入安装包自动更新\n· 修复若干问题',
+        releaseDate: new Date().toISOString(),
+        progress: null,
+        checkedAt: Date.now(),
+        error: null
+      }),
+      check: () => api.autoUpdate.state(),
+      download: () => api.autoUpdate.state(),
+      install: () => true
+    },
     workspace: {
       roots: () => [{ id: 'mock-ws', name: 'Mini Agent 开发', path: MOCK_ROOT }],
       // 渲染层传入字符串路径，preload 会包成 { path }；这里两种入参都兼容

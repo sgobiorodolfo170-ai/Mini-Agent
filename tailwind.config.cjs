@@ -35,10 +35,26 @@ module.exports = {
         onbrand: 'var(--on-brand)',
         link: 'var(--link)',
         focusring: 'var(--focus)',
-        ok: { ink: 'var(--status-ok-ink)', bg: 'var(--status-ok-bg)' },
-        warn: { ink: 'var(--status-warn-ink)', bg: 'var(--status-warn-bg)' },
-        bad: { ink: 'var(--status-error-ink)', bg: 'var(--status-error-bg)' },
-        hint: { ink: 'var(--status-info-ink)', bg: 'var(--status-info-bg)' },
+        ok: {
+          DEFAULT: 'var(--status-ok-bg)',
+          ink: 'var(--status-ok-ink)',
+          bg: 'var(--status-ok-bg)'
+        },
+        warn: {
+          DEFAULT: 'var(--status-warn-bg)',
+          ink: 'var(--status-warn-ink)',
+          bg: 'var(--status-warn-bg)'
+        },
+        bad: {
+          DEFAULT: 'var(--status-error-bg)',
+          ink: 'var(--status-error-ink)',
+          bg: 'var(--status-error-bg)'
+        },
+        hint: {
+          DEFAULT: 'var(--status-info-bg)',
+          ink: 'var(--status-info-ink)',
+          bg: 'var(--status-info-bg)'
+        },
         accent: {
           DEFAULT: 'var(--brand)',
           hover: 'var(--brand-hover)',

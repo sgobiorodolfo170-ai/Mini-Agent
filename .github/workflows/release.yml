@@ -1,0 +1,71 @@
+name: Release
+
+# 推送正式版 vX.Y.Z tag 时构建 NSIS 安装包并发布到 GitHub Releases。
+# electron-builder 会同时上传 latest.yml / blockmap，electron-updater 依此自动更新。
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # 应用是 Windows 专属（NSIS + UIA 助手），与 CI 保持同一 runner。
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # 与 ci.yml 相同：faiss-node 在 Node 22 上会回退源码编译，需要完整 LAPACK 的 OpenBLAS。
+      - name: Install OpenBLAS (for faiss-node source build)
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri 'https://github.com/xianyi/OpenBLAS/releases/download/v0.3.34/OpenBLAS-0.3.34-x64.zip' -OutFile openblas.zip
+          Expand-Archive openblas.zip -DestinationPath 'C:\openblas' -Force
+          $lib = Get-ChildItem 'C:\openblas' -Recurse -Filter 'libopenblas.lib' | Select-Object -First 1
+          if (-not $lib) { throw 'libopenblas.lib not found in archive' }
+          $prefix = $lib.Directory.Parent.FullName
+          Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$prefix"
+          Add-Content $env:GITHUB_PATH (Join-Path $prefix 'bin')
+
+      - run: npm ci
+
+      # 以 tag 为准覆盖 package.json 版本，避免发版时忘记递增版本号。
+      - name: Set version from tag
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          # 自动更新只接受正式版；beta/rc tag 不进入 Release 工作流，避免被当成稳定版发布。
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Release tag must be stable x.y.z: $env:GITHUB_REF_NAME"
+          }
+          npm version $version --no-git-tag-version --allow-same-version
+
+      - run: npm run build
+
+      - name: Build UIA helper
+        run: dotnet publish native/computer-uia/ComputerUia.csproj -c Release -r win-x64 --self-contained false -o native/computer-uia/bin/Release/net10.0-windows/win-x64/publish
+
+      # 打包前清掉旧安装包/latest.yml/win-unpacked，避免把上一次的残留带进 Release。
+      - name: Clean package output
+        run: npm run clean:dist
+
+      # GH_TOKEN 由 GITHUB_TOKEN 提供；CSC_* 未配置时 electron-builder 会跳过签名。
+      # 正式分发建议在仓库 Secrets 配置 Windows 代码签名证书，避免 SmartScreen 拦截。
+      - name: Build and publish NSIS release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: npx electron-builder --win nsis --publish always

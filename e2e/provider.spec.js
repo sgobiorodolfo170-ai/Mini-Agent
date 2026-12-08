@@ -62,3 +62,56 @@ describe('供应商配置与模型拉取（用户便携版反馈路径）', () =
     ).toBe(true)
   })
 })
+
+describe('自定义供应商配置体验（预设与启停）', () => {
+  it('添加供应商对话框提供常用服务预设，选中后回填名称与地址', async () => {
+    const { win, consoleErrors } = ctx
+    await win.getByTestId('nav-settings').click()
+    await win.getByTestId('provider-add').click()
+    await win.getByText('DeepSeek', { exact: true }).click()
+    expect(await win.getByTestId('p-name').inputValue()).toBe('DeepSeek')
+    expect(await win.getByTestId('p-url').inputValue()).toBe('https://api.deepseek.com/v1')
+
+    // 切回自定义：清空预设值，允许接入任意兼容服务
+    await win.getByText('自定义', { exact: true }).click()
+    expect(await win.getByTestId('p-name').inputValue()).toBe('')
+    expect(await win.getByTestId('p-url').inputValue()).toBe('')
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+  })
+
+  it('Key 输入后直接保存供应商，密钥不会丢失', async () => {
+    const { win, mock, consoleErrors } = ctx
+    await win.getByTestId('nav-settings').click()
+    await win.getByTestId('provider-add').click()
+    await win.getByTestId('p-name').fill('快速配置')
+    await win.getByTestId('p-url').fill(mock.url)
+    await win.getByTestId('p-create').click()
+    await win.getByText('编辑', { exact: true }).first().click()
+    await win.getByTestId('k-add-toggle').click()
+    await win.getByTestId('k-secret').fill('sk-auto')
+    // 不单独点 Key 的「保存」，直接保存供应商：密钥应一并落库
+    await win.getByTestId('p-save').click()
+    await win.getByTestId('provider-add').waitFor()
+    const providers = await win.evaluate(() => window.api.providers.list())
+    expect(providers[0].keys).toHaveLength(1)
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+  })
+
+  it('供应商列表可直接启停，并把状态写回配置', async () => {
+    const { win, mock, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+    await win.getByTestId('p-save').click()
+    await win.getByTestId('provider-add').waitFor()
+
+    await win.getByRole('switch', { name: /停用供应商/ }).click()
+    await win.getByText('已停用', { exact: true }).first().waitFor()
+    let providers = await win.evaluate(() => window.api.providers.list())
+    expect(providers[0].enabled).toBe(false)
+
+    await win.getByRole('switch', { name: /启用供应商/ }).click()
+    await win.getByText('待验证', { exact: true }).first().waitFor()
+    providers = await win.evaluate(() => window.api.providers.list())
+    expect(providers[0].enabled).toBe(true)
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+  })
+})
