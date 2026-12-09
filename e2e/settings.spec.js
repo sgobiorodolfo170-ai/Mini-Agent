@@ -77,7 +77,7 @@ describe('设置页「会话」分组（会话设置迁入）', () => {
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   })
 
-  it('最大输出长度 / 上下文上限在供应商卡片的模型参数中保存', async () => {
+  it('最大输出长度 / 上下文窗口 / 历史消息预算通过选择框保存', async () => {
     const { win, mock, consoleErrors } = ctx
     await setupProviderAndKey(win, mock.url, 'sk-good')
 
@@ -90,16 +90,18 @@ describe('设置页「会话」分组（会话设置迁入）', () => {
       .locator('button[aria-label^="配置模型参数"]')
       .click()
     await win.getByTestId('model-params').waitFor()
-    await win.getByTestId('model-max-tokens').fill('256')
-    await win.getByTestId('model-max-chars').fill('4000')
+    await win.getByTestId('model-max-tokens').selectOption('4096')
+    await win.getByTestId('model-context-window').selectOption('131072')
+    await win.getByTestId('model-max-chars').selectOption('20000')
     await win.getByTestId('p-save').click()
 
     // 重新打开：参数已随供应商落库
     await win.getByText('编辑', { exact: true }).first().click()
     const providers = await win.evaluate(() => window.api.providers.list())
     const model = providers[0].models.find((m) => m.id === 'mock-model')
-    expect(model.maxTokens).toBe(256)
-    expect(model.maxChars).toBe(4000)
+    expect(model.maxTokens).toBe(4096)
+    expect(model.contextWindow).toBe(131072)
+    expect(model.maxChars).toBe(20000)
 
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   })
