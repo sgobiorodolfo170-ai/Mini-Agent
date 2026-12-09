@@ -12,6 +12,8 @@ const { processRegistry } = require('../lifecycle')
 const { filterTools } = require('./cluster-policy')
 const { sanitizeChildEnv } = require('./sandbox/env')
 const sandboxExecutor = require('./sandbox/executor')
+const { ensureNetProxy } = require('./sandbox/net-proxy')
+const { createSandboxMcpSpawn } = require('./sandbox/mcp-spawn')
 
 function htmlToText(html) {
   return String(html)
@@ -208,12 +210,28 @@ function defineTools(ctx) {
         // 阶段 1：命令沙箱启用时改走沙箱账号执行（fail closed：不可用即拒绝，不回退普通执行）。
         const sandboxOn = ctx.commandSandbox === 'on'
         const routeAccount = ctx.commandRoute === 'net' ? 'net' : 'offline'
+        // 联网档（E3）：只把「回环白名单代理」的地址交给账号；代理没起来就 fail closed，
+        // 不让命令退回端口级直连。
+        let proxyUrl = null
+        if (sandboxOn && routeAccount === 'net') {
+          try {
+            const proxy = await ensureNetProxy({ allowlist: ctx.sandboxNetAllowlist })
+            proxyUrl = proxy.status().authUrl || proxy.status().url
+          } catch (error) {
+            ctx.lastCommandSandboxed = false
+            return truncateText(
+              `命令沙箱（失败安全，未执行）: ${String((error && error.message) || error)}`,
+              { maxChars: 20000 }
+            )
+          }
+        }
         const r = sandboxOn
           ? await sandboxExecutor.run({
               command,
               cwd: ctx.workingDir,
               timeoutMs: 60000,
-              account: routeAccount
+              account: routeAccount,
+              proxyUrl
             })
           : await runPowerShell(command, ctx.workingDir, 60000, { env: sanitizeChildEnv() })
         // 阶段 2 审计：run_command 是否真实在沙箱内执行（fail closed 结果 sandboxed=false）
@@ -1106,7 +1124,7 @@ function defineTools(ctx) {
       },
       handler: async ({ server }) => {
         const cfg = requireMcp(ctx, server)
-        return withMcpServer(cfg, async (client) => {
+        return withConfiguredMcpServer(ctx, cfg, async (client) => {
           const tools = await client.listTools()
           if (!tools.length) return '(该服务器未提供工具)'
           return tools
@@ -1130,7 +1148,7 @@ function defineTools(ctx) {
       },
       handler: async ({ server, tool, args }) => {
         const cfg = requireMcp(ctx, server)
-        return withMcpServer(cfg, (client) => client.callTool(String(tool), args))
+        return withConfiguredMcpServer(ctx, cfg, (client) => client.callTool(String(tool), args))
       }
     }
   ]
@@ -1170,6 +1188,35 @@ function requireMcp(ctx, server) {
     )
   }
   return cfg
+}
+
+// E4：配置了 sandbox:true 的 MCP 服务器必须经联网沙箱账号启动。
+// 任一前提不满足就拒绝启动，绝不回退到当前用户权限（与 run_command 的 fail closed 一致）。
+async function withConfiguredMcpServer(ctx, cfg, fn) {
+  if (cfg.sandbox !== true) return withMcpServer(cfg, fn)
+  if (ctx.commandSandbox !== 'on' || ctx.commandSandboxNet !== 'on') {
+    throw new Error(
+      '该 MCP 服务器要求沙箱运行：请同时开启「命令沙箱」与「沙箱内联网」，否则拒绝启动'
+    )
+  }
+  if (!sandboxExecutor.isUsable('net')) {
+    throw new Error(
+      'MCP 沙箱不可用（沙箱未安装 / 联网账号缺失 / 防火墙规则未升级）——拒绝以当前用户权限启动'
+    )
+  }
+  let proxyUrl = ''
+  try {
+    const proxy = await ensureNetProxy({ allowlist: ctx.sandboxNetAllowlist })
+    proxyUrl = proxy.status().authUrl || proxy.status().url
+  } catch (error) {
+    throw new Error(`MCP 沙箱代理不可用：${String((error && error.message) || error)}`)
+  }
+  const spawnFn = createSandboxMcpSpawn({
+    account: 'net',
+    cwd: ctx.workingDir,
+    proxyUrl
+  })
+  return withMcpServer(cfg, fn, { spawnFn })
 }
 
 module.exports = { defineTools, htmlToText, imageToolResult, runPowerShell }

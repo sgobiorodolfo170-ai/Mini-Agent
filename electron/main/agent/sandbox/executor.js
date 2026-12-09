@@ -10,16 +10,19 @@ const fs = require('fs')
 const path = require('path')
 const cp = require('child_process')
 const { sanitizeChildEnv } = require('./env')
+const { proxyEnv } = require('./proxy-env')
 const { processRegistry } = require('../../lifecycle')
 const {
   SANDBOX_ACCOUNT,
   NET_ACCOUNT,
+  NET_PROXY_PORT,
   SWAP_DIR,
   sandboxDir,
   helperPath,
   passwordFile,
   netPasswordFile,
   ensuredDirsFile,
+  setupResultFile,
   isReady
 } = require('./paths')
 
@@ -173,9 +176,23 @@ function markDegraded(account = 'offline') {
   state.degradedUntil = Date.now() + ACCOUNT_DEGRADE_TTL
 }
 
-// 决策层与执行层共用的可用性口径：文件三件套 + 指定账号在线
+// 决策层与执行层共用的可用性口径：文件三件套 + 指定账号在线。
+// 联网档额外要求防火墙已升级为「唯一出口=回环代理」：旧安装只放行 80/443，
+// 若继续路由 net 会绕过域名白名单，因此按不可用处理（fail closed）。
+function netFirewallReady() {
+  try {
+    const raw = fs.readFileSync(setupResultFile(), 'utf8').replace(/^\uFEFF/, '')
+    const payload = JSON.parse(raw)
+    return !!payload && payload.ok === true && Number(payload.proxyPort) === NET_PROXY_PORT
+  } catch {
+    return false
+  }
+}
+
 function isUsable(account = 'offline') {
-  return isReady() && accountReady(account)
+  if (!isReady() || !accountReady(account)) return false
+  if (account === 'net') return netFirewallReady()
+  return true
 }
 
 // 测试注入口：清空可用性缓存与降级标记
@@ -198,7 +215,7 @@ const PROFILE_VARS = new Set([
   'PSMODULEPATH'
 ])
 
-function run({ command, cwd, timeoutMs = 60000, account = 'offline' }) {
+function run({ command, cwd, timeoutMs = 60000, account = 'offline', proxyUrl = null }) {
   return new Promise((resolve) => {
     if (!isReady()) {
       return resolve(failClosed('沙箱未就绪（未安装或组件缺失，设置 → 智能任务 → 命令沙箱）'))
@@ -209,6 +226,16 @@ function run({ command, cwd, timeoutMs = 60000, account = 'offline' }) {
           ? '沙箱联网账号不可用（联网档未安装或账号被删除）——拒绝执行，不回退普通权限'
           : '沙箱账号不可用（账号被删除或登录失败）——拒绝执行，不回退普通权限'
       return resolve(failClosed(label))
+    }
+    if (account === 'net' && !netFirewallReady()) {
+      return resolve(
+        failClosed(
+          '联网档防火墙规则未升级（旧规则允许任意域名直连 443）——请在设置页重新启用命令沙箱'
+        )
+      )
+    }
+    if (account === 'net' && !proxyUrl) {
+      return resolve(failClosed('联网白名单代理未启动——拒绝直连，不回退普通权限'))
     }
     if (!ensureDirAcl(cwd)) {
       return resolve(failClosed('授权目录沙箱 ACL 配置失败（目录非当前用户属主或不可写）'))
@@ -221,8 +248,14 @@ function run({ command, cwd, timeoutMs = 60000, account = 'offline' }) {
       SWAP_DIR,
       `out-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.txt`
     )
+    const env = sanitizeChildEnv()
+    if (account === 'net') {
+      // 联网账号唯一的系统边界是回环代理；把代理地址显式交给子进程。
+      // 不尊重这些变量的客户端会直连失败（防火墙已封），不会绕过白名单。
+      Object.assign(env, proxyEnv(proxyUrl))
+    }
     const envArgs = []
-    for (const [name, value] of Object.entries(sanitizeChildEnv())) {
+    for (const [name, value] of Object.entries(env)) {
       if (PROFILE_VARS.has(name.toUpperCase())) continue
       envArgs.push('--env', `${name}=${value}`)
     }
@@ -288,6 +321,7 @@ module.exports = {
   run,
   isReady,
   isUsable,
+  netFirewallReady,
   markDegraded,
   resetUsability,
   ensureDirAcl,

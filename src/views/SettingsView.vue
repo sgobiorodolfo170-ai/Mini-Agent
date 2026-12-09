@@ -53,6 +53,9 @@ const sandboxBusy = ref(false)
 const sandboxInstalled = ref(false)
 const sandboxHint = ref('')
 const sandboxNetEnabled = ref(false)
+const sandboxNetAllowlist = ref('')
+const sandboxNetFirewallReady = ref(false)
+const autoReviewEnabled = ref(false)
 
 async function validateMcpConfiguration(raw) {
   if (!window.api.settings || !window.api.settings.validateMcp) {
@@ -82,6 +85,11 @@ async function syncFromStore() {
   // 命令沙箱（阶段 1）：开关与安装状态分离展示
   sandboxEnabled.value = settings.settings.agentCommandSandbox === 'on'
   sandboxNetEnabled.value = settings.settings.agentCommandSandboxNet === 'on'
+  sandboxNetAllowlist.value =
+    settings.settings.agentSandboxNetAllowlist == null
+      ? ''
+      : String(settings.settings.agentSandboxNetAllowlist)
+  autoReviewEnabled.value = settings.settings.agentCommandAutoReview === 'on'
   refreshSandboxStatus()
   // 向量模型 CPU 占用档位：未设置或非法值回退最低档
   kbEmbedCpuLevel.value = ['low', 'mid', 'high'].includes(String(settings.settings.kbEmbedCpuLevel))
@@ -263,7 +271,8 @@ function mcpDiagnosticText(d) {
     invalid_name: '服务器名称无效',
     invalid_entry: '服务器配置无效',
     invalid_command: 'command 无效',
-    invalid_args: 'args 无效'
+    invalid_args: 'args 无效',
+    invalid_sandbox: 'sandbox 必须是布尔值'
   }
   const target = d.name ? `服务器「${d.name}」：` : ''
   const arg = Number.isInteger(d.index) ? `args[${d.index}] ` : ''
@@ -351,6 +360,15 @@ async function refreshSandboxStatus() {
   try {
     const s = await window.api.sandbox.status()
     sandboxInstalled.value = !!s.installed
+    sandboxNetFirewallReady.value = s.netFirewallReady === true
+    // 未显式保存过白名单时，把主进程的默认清单填进输入框，用户看得见、改得动。
+    if (
+      !sandboxNetAllowlist.value &&
+      settings.settings.agentSandboxNetAllowlist == null &&
+      Array.isArray(s.defaultNetAllowlist)
+    ) {
+      sandboxNetAllowlist.value = s.defaultNetAllowlist.join('\n')
+    }
     sandboxHint.value = s.installed
       ? `已安装（沙箱账号 ${s.account}，联网默认阻断）`
       : s.lastError
@@ -369,11 +387,39 @@ async function toggleSandboxNet() {
     await window.api.settings.set('agentCommandSandboxNet', value ? 'on' : 'off')
     sandboxNetEnabled.value = value
     ui.toast(
-      value ? '沙箱内联网已启用：联网类命令路由到联网沙箱账号（端口级放行）' : '沙箱内联网已停用',
+      value ? '沙箱内联网已启用：联网命令只经本机白名单代理出站' : '沙箱内联网已停用',
       'success'
     )
   } catch (error) {
     ui.toast('沙箱内联网设置失败：' + String((error && error.message) || error), 'error')
+  }
+}
+
+async function saveSandboxNetAllowlist() {
+  const value = String(sandboxNetAllowlist.value || '').trim()
+  try {
+    await window.api.settings.set('agentSandboxNetAllowlist', value)
+    ui.toast(
+      value ? '联网域名白名单已保存' : '联网域名白名单已清空：联网命令将全部被拒绝',
+      'success'
+    )
+  } catch (error) {
+    ui.toast('联网域名白名单保存失败：' + String((error && error.message) || error), 'error')
+  }
+}
+
+async function toggleAutoReview() {
+  if (!sandboxEnabled.value) return
+  const value = !autoReviewEnabled.value
+  try {
+    await settings.set('agentCommandAutoReview', value ? 'on' : 'off')
+    autoReviewEnabled.value = value
+    ui.toast(
+      value ? '命令预审已启用：仅策略无法判定的命令会先送模型复核' : '命令预审已停用',
+      'success'
+    )
+  } catch (error) {
+    ui.toast('命令预审设置失败：' + String((error && error.message) || error), 'error')
   }
 }
 
@@ -965,12 +1011,12 @@ async function openLogFolder() {
                   class="flex items-center justify-between gap-3 mt-3 pt-3 border-t border-subtle"
                 >
                   <div>
-                    <span class="field-label">沙箱内联网（端口级，实验）</span>
+                    <span class="field-label">沙箱内联网（域名白名单，实验）</span>
                     <p class="field-help mt-1">
-                      启用后联网类命令路由到联网沙箱账号 MiniAgentSandboxNet：出站仅放行
-                      HTTP/HTTPS（80/443）与
-                      DNS（53）端口，入站全禁；其余命令仍走断网账号。注意这是端口级边界而非域名白名单——任意域名的
-                      443 端口都可达。
+                      启用后联网类命令路由到联网沙箱账号 MiniAgentSandboxNet，唯一出口是本机
+                      127.0.0.1:17890
+                      白名单代理：只有清单内域名可达，直连与清单外域名均被防火墙/代理阻断；
+                      其余命令仍走断网账号。仅对尊重 HTTP_PROXY 的客户端生效。
                     </p>
                   </div>
                   <button
@@ -981,6 +1027,53 @@ async function openLogFolder() {
                     @click="toggleSandboxNet"
                   >
                     {{ sandboxNetEnabled ? '已启用' : '启用' }}
+                  </button>
+                </div>
+                <div
+                  v-if="sandboxEnabled"
+                  class="mt-3 pt-3 border-t border-subtle"
+                  data-testid="sandbox-net-allowlist-box"
+                >
+                  <label class="block">
+                    <span class="field-label">联网域名白名单（每行一个，支持 *.example.com）</span>
+                    <textarea
+                      v-model="sandboxNetAllowlist"
+                      class="field-input mt-1 font-mono"
+                      rows="5"
+                      :disabled="!sandboxNetEnabled"
+                      data-testid="sandbox-net-allowlist"
+                      @change="saveSandboxNetAllowlist"
+                    ></textarea>
+                  </label>
+                  <p class="field-help mt-1">
+                    留空表示不允许任何域名；裸域名只匹配自身，子域请写 *.example.com。
+                  </p>
+                  <p
+                    v-if="!sandboxNetFirewallReady"
+                    class="field-help mt-1"
+                    data-testid="sandbox-net-firewall-hint"
+                  >
+                    注意：当前防火墙仍是旧的端口级规则。请先停用再重新启用命令沙箱（需管理员）以更新规则，否则联网档不可用。
+                  </p>
+                </div>
+                <div
+                  class="flex items-center justify-between gap-3 mt-3 pt-3 border-t border-subtle"
+                >
+                  <div>
+                    <span class="field-label">命令预审（AI 复核，实验）</span>
+                    <p class="field-help mt-1">
+                      仅对命令策略无法判定、已被升级为逐次确认的 run_command 送当前模型预审；
+                      明确低风险才在沙箱内自动执行，其余仍弹卡。策略禁止、编码载荷、提权与破坏性黑名单不送审。
+                    </p>
+                  </div>
+                  <button
+                    class="btn-compact shrink-0"
+                    data-testid="sandbox-auto-review-toggle"
+                    :aria-pressed="autoReviewEnabled"
+                    :disabled="!sandboxEnabled"
+                    @click="toggleAutoReview"
+                  >
+                    {{ autoReviewEnabled ? '已启用' : '启用' }}
                   </button>
                 </div>
               </div>
@@ -1032,7 +1125,10 @@ async function openLogFolder() {
                   @change="saveMcpServers"
                 ></textarea>
                 <span class="field-help mt-1 block">
-                  留空保存为 null（不配置 MCP）；非法 JSON、command 或 args 会阻止保存。
+                  留空保存为 null（不配置 MCP）；非法 JSON、command 或 args 会阻止保存。 可选
+                  <code>"sandbox": true</code
+                  >：服务器在联网沙箱账号下启动（需同时开启命令沙箱与沙箱内联网；仅支持 .exe
+                  或无扩展名命令）。
                 </span>
                 <div
                   v-if="mcpDiagnostics.length"

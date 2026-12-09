@@ -1,10 +1,82 @@
 // 画布导出（PNG / PDF）：把当前页渲染成一张排版好的版面，再交给离屏窗口截图/打印。
 // 不用「截整个画布视口」，因为视口可能只露出一部分；导出要的是完整页面。
-const { BrowserWindow, nativeImage } = require('electron')
+const { app, BrowserWindow, nativeImage } = require('electron')
 
 const PADDING = 64
 const MAX_SIDE = 8000
 const BACKGROUND = '#ffffff'
+// 单张导出结束至此仍无新任务就释放离屏窗口：复用是为了批量导出时少开窗口，
+// 不是为了常驻一个几十 MB 的隐藏渲染器。
+const WINDOW_IDLE_MS = 30000
+
+// 离屏渲染器是单例：同一时刻只允许一个导出占用窗口（截图依赖滚动位置，
+// 并发会互相把画面滚到别处）。批量导出由这里自然串行化，调用方不需要自己排队。
+let sharedWindow = null
+let idleTimer = null
+let renderQueue = Promise.resolve()
+
+function destroySharedWindow() {
+  if (idleTimer) {
+    clearTimeout(idleTimer)
+    idleTimer = null
+  }
+  const win = sharedWindow
+  sharedWindow = null
+  if (win && !win.isDestroyed()) {
+    try {
+      win.destroy()
+    } catch {
+      // 窗口可能已在关闭流程里，忽略即可
+    }
+  }
+}
+
+function scheduleWindowDispose() {
+  if (idleTimer) clearTimeout(idleTimer)
+  idleTimer = setTimeout(destroySharedWindow, WINDOW_IDLE_MS)
+  // 不让一个隐藏窗口的回收定时器拖住进程退出（单测/打包脚本尤其明显）
+  if (idleTimer && typeof idleTimer.unref === 'function') idleTimer.unref()
+}
+
+function ensureWindow(width, height) {
+  const w = Math.max(1, Math.min(width, MAX_SIDE))
+  const h = Math.max(1, Math.min(height, MAX_SIDE))
+  if (sharedWindow && !sharedWindow.isDestroyed()) {
+    // 复用同一窗口：改尺寸而不是新建。loadURL 会重置页面与滚动位置。
+    sharedWindow.setContentSize(w, h)
+    return sharedWindow
+  }
+  sharedWindow = new BrowserWindow({
+    show: false,
+    width: w,
+    height: h,
+    webPreferences: {
+      offscreen: true,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+  const created = sharedWindow
+  created.once('closed', () => {
+    if (sharedWindow === created) sharedWindow = null
+  })
+  return created
+}
+
+// 队列保证「一次完整渲染」独占窗口：loadURL → 等待绘制 → 截图/打印 → 释放。
+// 前一个任务失败也要继续跑后一个，所以 queue 吞掉错误、只把结果交给对应调用方。
+function enqueueRender(task) {
+  const run = renderQueue.then(task, task)
+  renderQueue = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run
+}
+
+// 模块加载时注册一次退出清理；单测里 electron 可能是空壳，做能力判断。
+if (app && typeof app.on === 'function') app.on('will-quit', destroySharedWindow)
 
 function esc(value) {
   return String(value == null ? '' : value)
@@ -227,18 +299,14 @@ function buildMultiPageHtml({ sheets, pictures, scale }) {
  * 渲染并取图。窗口会被屏幕尺寸夹住（Electron 不允许离屏窗口大于可用工作区），
  * 所以超过视口的版面用 `capturePage(rect)` 分块截取再纵向拼接，避免右侧被裁掉。
  */
-async function render({ html, width, height, format, pageSize }) {
-  const win = new BrowserWindow({
-    show: false,
-    width: Math.min(width, MAX_SIDE),
-    height: Math.min(height, MAX_SIDE),
-    webPreferences: {
-      offscreen: true,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  })
+async function renderNow({ html, width, height, format, pageSize }) {
+  // 进入渲染就取消空闲回收：长页面可能超过 30s，不能让上一轮的定时器把窗口拆掉。
+  if (idleTimer) {
+    clearTimeout(idleTimer)
+    idleTimer = null
+  }
+  const win = ensureWindow(width, height)
+  let broken = false
   try {
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
     // 等一帧，确保图片解码完成
@@ -283,9 +351,19 @@ async function render({ html, width, height, format, pageSize }) {
       }
     }
     return { ok: true, chunks }
+  } catch (error) {
+    // 渲染中途失败（页面崩溃/导航被拒）后窗口状态不可信，直接丢弃，下次重建。
+    broken = true
+    throw error
   } finally {
-    if (!win.isDestroyed()) win.destroy()
+    if (broken) destroySharedWindow()
+    else scheduleWindowDispose()
   }
+}
+
+// 对外入口：并发调用会排队，共用同一个离屏窗口（见上方 renderQueue）。
+function render(options) {
+  return enqueueRender(() => renderNow(options))
 }
 
 async function exportPage({ doc, pageId, pictures = {}, format = 'png', scale }) {
@@ -345,6 +423,7 @@ module.exports = {
   buildHtml,
   buildMultiPageHtml,
   render,
+  dispose: destroySharedWindow,
   exportPage,
   exportPdfPages
 }

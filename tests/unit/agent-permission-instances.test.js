@@ -832,6 +832,12 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
     const pwFile = sandboxPaths.passwordFile()
     fs.writeFileSync(helperFile, 'stub')
     fs.writeFileSync(pwFile, 'stub')
+    // 联网档可用性要求防火墙已升级到回环代理（setup-result 带 proxyPort）；
+    // 不能依赖其他测试文件遗留的临时文件，否则本文件单独运行时必挂。
+    fs.writeFileSync(
+      sandboxPaths.setupResultFile(),
+      JSON.stringify({ ok: true, proxyPort: sandboxPaths.NET_PROXY_PORT })
+    )
     try {
       fs.mkdirSync(sandboxPaths.SWAP_DIR, { recursive: true })
     } catch {
@@ -843,6 +849,7 @@ describe('C. 沙箱阶段 0（出界预判与环境白名单，引入方案 §3.
     try {
       fs.rmSync(helperFile, { force: true })
       fs.rmSync(pwFile, { force: true })
+      fs.rmSync(sandboxPaths.setupResultFile(), { force: true })
     } finally {
       resetUsability()
     }

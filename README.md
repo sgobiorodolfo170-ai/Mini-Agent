@@ -3,7 +3,7 @@
 Windows 桌面个人 AI 助理（自用）：主窗口多会话对话 · 多 Key 管理 · 托盘/快捷唤起 · 划词 · 截屏问 AI · 本地知识库（RAG，支持本地离线嵌入） · 内置多标签浏览器与 Agent 接管 · Agent 工具调用、自动编排计划确认、任务依赖图、Worktree 隔离与断点恢复 · 手机远程访问与审批（权限四档对齐）。
 
 - **技术栈**：Electron + Vue 3 + Vite + Pinia + Tailwind；主进程 Node.js，存储 SQLite（node:sqlite 内置模块），知识库向量检索 faiss-node（本地嵌入走 onnxruntime-node + BGE 中文模型，可一键下载；远程嵌入走 OpenAI 兼容 /embeddings），Key 用 safeStorage（DPAPI）加密。
-- **当前阶段**：Dev v0.1.3（待发布）：四级权限模型、命令沙箱（专用账号 + 联网档）、目录授权与远程对齐已落地；自动更新（electron-updater + GitHub Releases）已接入，v0.1.3 本身需手动安装，之后版本可在应用内下载并重启安装。质量基线：1275 单测 / 114 文件全过、mock E2E 覆盖更新入口、lint 0。
+- **当前阶段**：Dev v0.1.3（待发布）：四级权限模型、命令沙箱（专用账号 + 域名白名单联网档 + MCP 同管道）、目录授权与远程对齐已落地；自动更新（electron-updater + GitHub Releases）已接入，v0.1.3 本身需手动安装，之后版本可在应用内下载并重启安装。质量基线：1278 单测 / 118 文件全过、mock E2E 覆盖更新入口、lint 0。
 - **版号规则**：`v0.1.0` 是首个 Dev 发布基线；后续 Dev 小版本从 `0.1.1`、`0.1.2` 继续递增。此前的 `1.x` 仅作为内部迭代历史，不再作为当前发布版号。
 - **安装包**：GitHub Releases [`v0.1.2`](https://github.com/sgobiorodolfo170-ai/Mini-Agent/releases/tag/v0.1.2)（Dev 预发布，未签名）。电脑操作（UIA）需要 .NET 10 Windows Desktop Runtime。
 
@@ -25,6 +25,7 @@ Windows 桌面个人 AI 助理（自用）：主窗口多会话对话 · 多 Key
 | [Onlook 画布引入方案](docs/Onlook画布引入方案-2026-12-03.md) | 调研结论、四方案对比、D1–D5 决策、P1–P6 与补充轮 1–6 实施记录 | 已实施（含 P2 体验项） |
 | [Artifact 草图功能立项](docs/Artifact草图功能立项-2026-12-06.md) | 画布外静态草图的模型、安全边界、接口、M0 与 M1 实施记录 | M0–M2 已完成（导出、缩略图、放置工具、源码面板、素材上传、从项目导入、PDF 多页） |
 | [待办与遗留问题](docs/待办与遗留问题.md) | 已知未做/未做全的事项（冲突批量处理、画布同步 E2E、E2E 稳定性等） | 持续更新 |
+| [项目概览看板](docs/项目概览看板.html) | 进度 / 架构 / 技术栈 / 待办 / 风险 / 最近提交一站式看板；`npm run dashboard` 重新生成（融合原架构总览、项目分析、项目框架总览三份 HTML） | 自动维护 |
 
 ## 快速约定
 

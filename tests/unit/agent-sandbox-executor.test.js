@@ -11,11 +11,13 @@ const electronPath = require.resolve('electron')
 require('electron')
 let originalElectron
 const cp = require('node:child_process')
+// 独立的 userData：避免与其他测试文件共用 tmpdir()/sandbox 下的 helper/password/setup-result。
+const TEST_USER_DATA = fs.mkdtempSync(path.join(tmpdir(), 'miniagent-sandbox-executor-'))
 
 beforeEach(() => {
   originalElectron = require.cache[electronPath].exports
   require.cache[electronPath].exports = {
-    app: { getPath: () => tmpdir(), getAppPath: () => tmpdir(), isPackaged: false }
+    app: { getPath: () => TEST_USER_DATA, getAppPath: () => TEST_USER_DATA, isPackaged: false }
   }
 })
 
@@ -156,6 +158,8 @@ describe('isUsable（沙箱账号可用性，阶段 2）', () => {
     pwFile = sandboxPaths.passwordFile()
     fs.rmSync(helperFile, { force: true })
     fs.rmSync(pwFile, { force: true })
+    // E3：net 可用性额外要求防火墙已升级到回环代理规则（setup-result 带 proxyPort）
+    fs.writeFileSync(sandboxPaths.setupResultFile(), JSON.stringify({ ok: true, proxyPort: 17890 }))
     try {
       fs.mkdirSync(sandboxPaths.SWAP_DIR, { recursive: true })
     } catch {
@@ -166,6 +170,7 @@ describe('isUsable（沙箱账号可用性，阶段 2）', () => {
     resetUsability()
     fs.rmSync(helperFile, { force: true })
     fs.rmSync(pwFile, { force: true })
+    fs.rmSync(sandboxPaths.setupResultFile(), { force: true })
   })
 
   it('文件三件套缺失 → false 且不发起账号探测（短路）', () => {
@@ -238,5 +243,45 @@ describe('isUsable（沙箱账号可用性，阶段 2）', () => {
     resetUsability()
     vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
     expect(isUsable('net')).toBe(true)
+  })
+
+  it('E3：联网命令把回环代理地址注入子进程环境', async () => {
+    vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    fs.writeFileSync(helperFile, 'stub')
+    fs.writeFileSync(pwFile, 'stub')
+    const exec = vi.spyOn(cp, 'execFile').mockImplementation((_file, _args, _opts, cb) => {
+      queueMicrotask(() => cb(null, 'OK 0 0 ' + Buffer.from('ok').toString('base64')))
+      return { once: () => {}, on: () => {}, kill: () => {}, killed: false }
+    })
+    const r = await run({
+      command: 'curl https://registry.npmjs.org/',
+      cwd: tmpdir(),
+      timeoutMs: 5000,
+      account: 'net',
+      proxyUrl: 'http://127.0.0.1:17890'
+    })
+    expect(r.ok).toBe(true)
+    const args = exec.mock.calls[0][1]
+    expect(args).toContain('HTTPS_PROXY=http://127.0.0.1:17890')
+    expect(args).toContain('http_proxy=http://127.0.0.1:17890')
+    expect(args).toContain('NO_PROXY=localhost,127.0.0.1,::1')
+  })
+
+  it('E3：防火墙未升级（setup-result 无 proxyPort）时联网命令 fail closed', async () => {
+    vi.spyOn(cp, 'spawnSync').mockReturnValue({ status: 0 })
+    fs.writeFileSync(helperFile, 'stub')
+    fs.writeFileSync(pwFile, 'stub')
+    fs.writeFileSync(sandboxPaths.setupResultFile(), JSON.stringify({ ok: true }))
+    resetUsability()
+    const r = await run({
+      command: 'curl https://registry.npmjs.org/',
+      cwd: tmpdir(),
+      timeoutMs: 5000,
+      account: 'net',
+      proxyUrl: 'http://127.0.0.1:17890'
+    })
+    expect(r.failClosed).toBe(true)
+    expect(r.output).toContain('防火墙规则未升级')
+    expect(isUsable('net')).toBe(false)
   })
 })

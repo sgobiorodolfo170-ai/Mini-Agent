@@ -10,6 +10,7 @@ function createMcpClient({ command, args = [], spawnFn = spawn, timeoutMs = 1500
   let nextId = 1
   let buf = ''
   let stopping = null
+  let stderrTail = ''
   const pending = new Map() // id -> { resolve, reject, timer }
 
   function start() {
@@ -18,6 +19,7 @@ function createMcpClient({ command, args = [], spawnFn = spawn, timeoutMs = 1500
     if (command == null || command === '') throw new Error('MCP 服务器未配置启动命令')
     const invalid = validateMcpServerConfig({ command, args })
     if (invalid) throw new Error(`MCP 配置无效: ${invalid.reason}`)
+    stderrTail = ''
     child = spawnFn(command, args, { windowsHide: true })
     processRegistry.track(child)
     child.stdout.setEncoding('utf8')
@@ -31,9 +33,17 @@ function createMcpClient({ command, args = [], spawnFn = spawn, timeoutMs = 1500
         handleMessage(line)
       }
     })
+    // 沙箱 helper 把启动失败等诊断写在 stderr；带进退出错误里，否则只剩一个退出码。
+    if (child.stderr) {
+      child.stderr.setEncoding('utf8')
+      child.stderr.on('data', (chunk) => {
+        stderrTail = (stderrTail + chunk).slice(-2000)
+      })
+    }
     child.on('error', (e) => failAll(new Error(`MCP 进程错误: ${e.message}`)))
     child.on('exit', (code) => {
-      failAll(new Error(`MCP 进程已退出(code=${code})`))
+      const detail = stderrTail.trim()
+      failAll(new Error(`MCP 进程已退出(code=${code})${detail ? `：${detail}` : ''}`))
       child = null
     })
     return child
@@ -199,6 +209,9 @@ function validateMcpServerConfig(cfg) {
   const args = Object.prototype.hasOwnProperty.call(cfg, 'args') ? cfg.args : []
   if (!Array.isArray(args)) {
     return { code: 'invalid_args', reason: 'args 必须是字符串数组' }
+  }
+  if (Object.prototype.hasOwnProperty.call(cfg, 'sandbox') && typeof cfg.sandbox !== 'boolean') {
+    return { code: 'invalid_sandbox', reason: 'sandbox 必须是布尔值' }
   }
   for (let i = 0; i < args.length; i++) {
     if (typeof args[i] !== 'string' || args[i].includes('\0')) {

@@ -36,16 +36,21 @@ describe('SETUP_SCRIPT（提权安装脚本）', () => {
     expect(SETUP_SCRIPT).toContain('setup-result.json')
   })
 
-  it('联网档账号与端口级放行（阶段 3）：net 账号/密码文件/互补端口段封锁齐全', () => {
+  it('联网档账号与域名白名单代理（E3）：代理端口参数/回环规则/标记齐全', () => {
     expect(SETUP_SCRIPT).toContain('MiniAgentSandboxNet')
     expect(SETUP_SCRIPT).toContain("'net.password'")
     expect(SETUP_SCRIPT).toContain('net-create')
     expect(SETUP_SCRIPT).toContain('net-keep')
     expect(SETUP_SCRIPT).toContain('net-reset')
-    // Windows 防火墙 block 优先于 allow，全禁+放行不可行（OverrideBlockRules 需 IPsec），
-    // 故用互补端口段封锁：未封锁端口即白名单（80/443 + DNS 53）
-    expect(SETUP_SCRIPT).toContain('-RemotePort 1-52,54-79,81-442,444-65535')
-    expect(SETUP_SCRIPT).toContain('-RemotePort 1-52,54-65535')
+    expect(SETUP_SCRIPT).toContain('[int]$ProxyPort = 17890')
+    expect(SETUP_SCRIPT).toContain('proxyPort = $ProxyPort')
+    // 除代理端口外 TCP 全封；代理端口只留 127.0.0.0/8（IPv4 两段 + IPv6 全封）
+    expect(SETUP_SCRIPT).toContain('-RemotePort $tcpRange')
+    expect(SETUP_SCRIPT).toContain("'MiniAgent sandbox net block-proxy-v4a'")
+    expect(SETUP_SCRIPT).toContain("-RemoteAddress '0.0.0.0-126.255.255.255'")
+    expect(SETUP_SCRIPT).toContain("-RemoteAddress '128.0.0.0-255.255.255.255'")
+    expect(SETUP_SCRIPT).toContain("-RemoteAddress '::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'")
+    expect(SETUP_SCRIPT).toContain('-RemotePort 1-65535')
     expect(SETUP_SCRIPT).toContain("'firewall-net'")
     expect(SETUP_SCRIPT).not.toContain('-OverrideBlockRules')
   })
@@ -73,6 +78,8 @@ describe('buildElevatedArguments（提权内层命令行）', () => {
     const parts = line.split('" "').map((p) => p.replace(/^"|"$/g, ''))
     expect(parts[0]).toBe('-NoProfile')
     expect(parts).toContain('MiniAgentSandbox')
+    expect(parts).toContain('-ProxyPort')
+    expect(parts).toContain('17890')
     expect(parts.some((p) => p.includes('my user'))).toBe(true)
     // 引号内不应残留未闭合的裸空格
     expect(

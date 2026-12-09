@@ -652,6 +652,16 @@ else if(m.method==='tools/call')send(m.id,{content:[{type:'text',text:'pong'}]})
   it('surfaces spawn failures as tool errors', async () => {
     await expect(map.mcp_list_tools.handler({ server: 'dead' })).rejects.toThrow(/MCP/)
   }, 20000)
+
+  it('sandbox:true 的服务器在沙箱开关未开启时 fail closed', async () => {
+    ctx.mcpServers.blocked = {
+      command: process.execPath,
+      args: [],
+      sandbox: true
+    }
+    await expect(map.mcp_list_tools.handler({ server: 'blocked' })).rejects.toThrow(/要求沙箱运行/)
+    delete ctx.mcpServers.blocked
+  })
 })
 
 describe('会话管理工具（session_*）', () => {

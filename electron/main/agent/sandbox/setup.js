@@ -7,8 +7,10 @@ const os = require('os')
 const path = require('path')
 const cp = require('child_process')
 const { SETUP_SCRIPT } = require('./setup-script')
+const { DEFAULT_NET_ALLOWLIST } = require('./net-proxy')
 const {
   SANDBOX_ACCOUNT,
+  NET_PROXY_PORT,
   SWAP_DIR,
   sandboxDir,
   helperPath,
@@ -42,6 +44,8 @@ function buildElevatedArguments({ ps1, dataDir, appUser, helperSource, helperOut
     SANDBOX_ACCOUNT,
     '-SwapDir',
     SWAP_DIR,
+    '-ProxyPort',
+    String(NET_PROXY_PORT),
     '-HelperSource',
     helperSource,
     '-HelperOut',
@@ -105,7 +109,12 @@ async function enable() {
   })
   const payload = readJsonStripBom(setupResultFile())
   if (payload && payload.ok) {
-    return { ok: true, steps: payload.steps || [], account: payload.account || SANDBOX_ACCOUNT }
+    return {
+      ok: true,
+      steps: payload.steps || [],
+      account: payload.account || SANDBOX_ACCOUNT,
+      netProxyPort: NET_PROXY_PORT
+    }
   }
   if (exitCode === 0 && !payload) {
     return { ok: false, error: '安装完成但未找到结果文件（setup-result.json 缺失）' }
@@ -122,11 +131,16 @@ async function enable() {
 
 function status() {
   const payload = readJsonStripBom(setupResultFile())
+  const installedPort = payload ? Number(payload.proxyPort) : null
   return {
     installed: isReady(),
     account: SANDBOX_ACCOUNT,
     swapDir: SWAP_DIR,
-    lastError: payload && payload.ok === false ? payload.error : null
+    lastError: payload && payload.ok === false ? payload.error : null,
+    // E3：联网档必须重新安装到「只留回环代理端口」的防火墙规则，旧安装直接标为未就绪。
+    netProxyPort: NET_PROXY_PORT,
+    netFirewallReady: !!payload && payload.ok === true && installedPort === NET_PROXY_PORT,
+    defaultNetAllowlist: DEFAULT_NET_ALLOWLIST.slice()
   }
 }
 

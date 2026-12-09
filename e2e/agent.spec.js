@@ -249,6 +249,18 @@ function seedSandbox(userData) {
   fs.copyFileSync(ensureStubHelper(), path.join(dir, 'sandbox-helper.exe'))
   fs.writeFileSync(path.join(dir, 'offline.password'), 'e2e-stub')
   fs.writeFileSync(path.join(dir, 'net.password'), 'e2e-stub')
+  // E3：联网档要求防火墙已升级到「只留回环代理端口」；stub 安装直接写标记。
+  fs.writeFileSync(
+    path.join(dir, 'setup-result.json'),
+    JSON.stringify({
+      ok: true,
+      steps: ['firewall', 'firewall-net', 'compile-helper'],
+      account: 'MiniAgentSandbox',
+      netAccount: 'MiniAgentSandboxNet',
+      swapDir: 'C:\\ProgramData\\MiniAgentSandbox',
+      proxyPort: 17890
+    })
+  )
 }
 
 describe.skipIf(!sandboxE2eReady)('命令沙箱（阶段 2：语义切换 + 沙箱审计）', () => {

@@ -42,10 +42,11 @@ const { contextCharsForModel, supportsTools } = require('../gateway/model-info')
 const { decryptSecret } = require('../../store/keys')
 const { broadcast } = require('../notify')
 const { defineTools } = require('./tools')
-const { escalateRisk, redactToolArgs, isNetworkOnlyCommand } = require('./guard')
+const { escalateRisk, redactToolArgs, isNetworkOnlyCommand, classifyCommand } = require('./guard')
 const { parsePowerShell } = require('./command-parser')
 const { loadPolicy, evaluateParsed } = require('./command-policy')
 const sandboxExecutor = require('./sandbox/executor')
+const { reviewCommand } = require('./auto-review')
 const { runAgentLoop } = require('./loop')
 const { webSearch } = require('./web-search')
 const {
@@ -1538,7 +1539,15 @@ async function doAgentRun({
     // 命令沙箱（阶段 1）：'on' 时 run_command 走沙箱账号执行；
     // 联网档（阶段 3）：'on' 且沙箱开启时，联网预判命中的命令路由到联网账号
     commandSandbox: settings.agentCommandSandbox === 'on' ? 'on' : 'off',
-    commandSandboxNet: settings.agentCommandSandboxNet === 'on' ? 'on' : 'off',
+    // 联网档是命令沙箱的子开关：主开关关闭时不生效，避免留下「以为在沙箱内」的陈旧配置。
+    commandSandboxNet:
+      settings.agentCommandSandbox === 'on' && settings.agentCommandSandboxNet === 'on'
+        ? 'on'
+        : 'off',
+    commandAutoReview: settings.agentCommandAutoReview === 'on',
+    // null/undefined 走默认域名白名单；空字符串表示用户显式清空（不允许任何域名）。
+    sandboxNetAllowlist:
+      settings.agentSandboxNetAllowlist == null ? null : String(settings.agentSandboxNetAllowlist),
     commandRoute: 'offline'
   }
   // 升级请求：工具因授权目录被拒后，模型可申请一个路径；必须用户批准，plan 模式直接拒绝。
@@ -1944,6 +1953,7 @@ async function doAgentRun({
     const safeArgs = redactToolArgs(name, args)
     let policyEval = null
     let policyForcedPrompt = false
+    let autoReviewed = false
     // 每条返回路径都要写回 lastDecision，否则日志里的「确认方式」会沿用上一步的旧值
     const settle = (decision) => {
       lastDecision = {
@@ -2016,6 +2026,46 @@ async function doAgentRun({
         risk = 'side_effect'
       }
     }
+    // E4 auto_review：策略无法判定、已被升为逐次确认的命令，可在沙箱内先做一次模型预审。
+    // 不覆盖策略 forbidden / 编码载荷 / 提权 / 破坏性黑名单；预审失败或 ask 一律保持人工确认。
+    if (
+      ctx.commandAutoReview === true &&
+      name === 'run_command' &&
+      ctx.commandSandbox === 'on' &&
+      policyForcedPrompt &&
+      risk === 'destructive' &&
+      !(policyEval && policyEval.encoded) &&
+      !classifyCommand(String((args && args.command) || '')).destructive
+    ) {
+      const account = ctx.commandRoute === 'net' ? 'net' : 'offline'
+      if (sandboxExecutor.isUsable(account)) {
+        const review = await reviewCommand(
+          { dbm, repos, scheduler, chatOnce, resolveModel, decryptSecret },
+          {
+            conversationId,
+            command: String((args && args.command) || ''),
+            cwd: ctx.workingDir,
+            dirs: ctx.authorizedDirs,
+            route: ctx.commandRoute
+          }
+        )
+        if (review.ok && review.decision === 'allow') {
+          autoReviewed = true
+          risk = 'side_effect'
+          policyForcedPrompt = false
+        }
+        try {
+          runtimeLog.getRuntimeLog().log('info', 'agent.review', '命令预审完成', {
+            decision: review.decision,
+            reason: review.reason,
+            source: review.source,
+            route: ctx.commandRoute
+          })
+        } catch {
+          // 审计日志不可用不影响主流程
+        }
+      }
+    }
     if (name === 'run_plan_confirm') {
       const plan = planService.getPlan(db, args.planId)
       if (plan) safeArgs.plan = plan.tasks
@@ -2074,7 +2124,7 @@ async function doAgentRun({
       sandboxExecutor.isUsable() &&
       risk !== 'destructive'
     ) {
-      return settle({ allowed: true, confirmedBy: 'sandbox' })
+      return settle({ allowed: true, confirmedBy: autoReviewed ? 'auto-review' : 'sandbox' })
     }
     const decision = await getControlRuntime(db).approvals.decide({
       runId,

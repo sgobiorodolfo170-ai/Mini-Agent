@@ -2,8 +2,9 @@
 // 由 setup.js 写入 userData/sandbox/setup.ps1 后以管理员权限运行（普通桌面环境弹 UAC，
 // 提权 shell 下静默提升）。幂等：组/账号/防火墙规则/交换目录/helper 均为 ensure 语义；
 // 账号已存在且密码文件仍可解密时沿用密码（不重置）；停用不回滚（账号与规则保留）。
-// 双账号（阶段 3，D3/D4）：offline 全禁联网；net 端口级放行（出站 TCP 80/443 + DNS 53）。
-// 结果写 <DataDir>/setup-result.json：{ ok, steps[], error?, account, swapDir }。
+// 双账号（阶段 3，D3/D4）：offline 全禁联网；net 的唯一出口是本机回环白名单代理
+// （E3：域名级白名单，防火墙只留代理端口；代理未启动时联网命令 fail closed）。
+// 结果写 <DataDir>/setup-result.json：{ ok, steps[], error?, account, swapDir, proxyPort }。
 const SETUP_SCRIPT = `
 param(
   [Parameter(Mandatory = $true)][string]$DataDir,
@@ -12,6 +13,7 @@ param(
   [string]$NetAccount = 'MiniAgentSandboxNet',
   [string]$Group = 'MiniAgentSandboxUsers',
   [string]$SwapDir = 'C:\\\\ProgramData\\\\MiniAgentSandbox',
+  [int]$ProxyPort = 17890,
   [Parameter(Mandatory = $true)][string]$HelperSource,
   [Parameter(Mandatory = $true)][string]$HelperOut
 )
@@ -20,7 +22,7 @@ Add-Type -AssemblyName System.Security
 
 $steps = New-Object System.Collections.ArrayList
 function Write-Result([bool]$Ok, [string]$Error, $Steps) {
-  @{ ok = $Ok; error = $Error; steps = $Steps; account = $Account; netAccount = $NetAccount; swapDir = $SwapDir } |
+  @{ ok = $Ok; error = $Error; steps = $Steps; account = $Account; netAccount = $NetAccount; swapDir = $SwapDir; proxyPort = $ProxyPort } |
     ConvertTo-Json -Compress |
     Set-Content -Encoding UTF8 (Join-Path $DataDir 'setup-result.json')
 }
@@ -91,10 +93,10 @@ try {
   if ($LASTEXITCODE -ne 0) { Write-Result $false "icacls swap dir failed ($LASTEXITCODE)" $steps; exit 1 }
   [void]$steps.Add('swap-dir')
 
-  # 6) 防火墙：离线账号出入站全禁；联网账号用「互补端口段封锁」实现白名单——
-  #    Windows 防火墙里 block 优先于 allow，全禁+放行需要 IPsec 认证旁路（真机验证不可用），
-  #    故改为封锁 80/443/53 之外的 TCP/UDP 端口段：未被封锁的端口即白名单。
-  #    端口级而非域名级——域名级过滤需回环代理，属后续工作（引入方案 §3.3/§十）。
+  # 6) 防火墙：离线账号出入站全禁；联网账号只允许访问本机回环白名单代理（E3）。
+  #    Windows 防火墙 block 优先于 allow，无法「全禁 + 放行 loopback」；
+  #    沿用互补封锁：除代理端口外 TCP 全封；代理端口只留 127.0.0.0/8（IPv6 全封）。
+  #    域名白名单由应用内代理执行——代理没起来时联网命令 fail closed。
   $sidOff = ([System.Security.Principal.NTAccount]$Account).Translate([System.Security.Principal.SecurityIdentifier]).Value
   $sddlOff = "D:(A;;CC;;;$sidOff)"
   $sidNet = ([System.Security.Principal.NTAccount]$NetAccount).Translate([System.Security.Principal.SecurityIdentifier]).Value
@@ -103,8 +105,17 @@ try {
   New-NetFirewallRule -DisplayName 'MiniAgent sandbox offline block-out' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -LocalUser $sddlOff | Out-Null
   New-NetFirewallRule -DisplayName 'MiniAgent sandbox offline block-in' -Group 'MiniAgentSandbox' -Direction Inbound -Action Block -Profile Any -Enabled True -LocalUser $sddlOff | Out-Null
   [void]$steps.Add('firewall')
-  New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-out-tcp' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -Protocol TCP -RemotePort 1-52,54-79,81-442,444-65535 -LocalUser $sddlNet | Out-Null
-  New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-out-udp' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -Protocol UDP -RemotePort 1-52,54-65535 -LocalUser $sddlNet | Out-Null
+  $tcpBefore = $ProxyPort - 1
+  $tcpAfter = $ProxyPort + 1
+  $tcpRanges = @()
+  if ($tcpBefore -ge 1) { $tcpRanges += "1-$tcpBefore" }
+  if ($tcpAfter -le 65535) { $tcpRanges += "$tcpAfter-65535" }
+  $tcpRange = $tcpRanges -join ','
+  New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-out-tcp' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -Protocol TCP -RemotePort $tcpRange -LocalUser $sddlNet | Out-Null
+  New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-proxy-v4a' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -Protocol TCP -RemotePort $ProxyPort -RemoteAddress '0.0.0.0-126.255.255.255' -LocalUser $sddlNet | Out-Null
+  New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-proxy-v4b' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -Protocol TCP -RemotePort $ProxyPort -RemoteAddress '128.0.0.0-255.255.255.255' -LocalUser $sddlNet | Out-Null
+  New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-proxy-v6' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -Protocol TCP -RemotePort $ProxyPort -RemoteAddress '::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff' -LocalUser $sddlNet | Out-Null
+  New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-out-udp' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -Protocol UDP -RemotePort 1-65535 -LocalUser $sddlNet | Out-Null
   New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-icmp4' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -Protocol ICMPv4 -LocalUser $sddlNet | Out-Null
   New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-icmp6' -Group 'MiniAgentSandbox' -Direction Outbound -Action Block -Profile Any -Enabled True -Protocol ICMPv6 -LocalUser $sddlNet | Out-Null
   New-NetFirewallRule -DisplayName 'MiniAgent sandbox net block-in' -Group 'MiniAgentSandbox' -Direction Inbound -Action Block -Profile Any -Enabled True -LocalUser $sddlNet | Out-Null
