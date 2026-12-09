@@ -3,7 +3,7 @@ const path = require('path')
 
 const { RUN_SCHEMA, recoverRuns } = require('./run-storage')
 const { LEGACY_PERMISSION_MODES } = require('../main/agent/permission')
-const SCHEMA_VERSION = 25
+const SCHEMA_VERSION = 26
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS providers (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   base_url TEXT NOT NULL,
+  protocol TEXT NOT NULL DEFAULT 'chat_completions',
   rotation_strategy TEXT NOT NULL DEFAULT 'failover',
   probe_interval_min INTEGER NOT NULL DEFAULT 30,
   probe_model TEXT,
@@ -674,6 +675,18 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
           if (!columnExists(db, 'agent_approvals', name)) {
             db.exec(`ALTER TABLE agent_approvals ADD COLUMN ${name} ${definition}`)
           }
+        }
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+    if (current < 26) {
+      // v26：供应商可选接口协议。旧供应商保持 Chat Completions，避免升级后请求路径变化。
+      const { transaction } = require('../main/remote/protocol')
+      transaction(db, () => {
+        if (!columnExists(db, 'providers', 'protocol')) {
+          db.exec(
+            "ALTER TABLE providers ADD COLUMN protocol TEXT NOT NULL DEFAULT 'chat_completions'"
+          )
         }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })

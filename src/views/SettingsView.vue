@@ -30,8 +30,6 @@ const section = computed({
 // ---------- 初始化同步（F09）：表单跟随 store 初始化完成再取值，避免默认值覆盖已存配置 ----------
 const hotkeys = ref({ quick: 'Alt+Space', selection: 'Alt+Q', capture: 'Alt+S' })
 const maxSteps = ref(15)
-const webSearchProvider = ref('auto')
-const tavilyApiKey = ref('')
 const mcpServersJson = ref('')
 const mcpDiagnostics = ref([])
 const mcpValidationError = ref('')
@@ -75,8 +73,6 @@ function showMcpDiagnostics(result) {
 async function syncFromStore() {
   hotkeys.value = { ...settings.hotkeys }
   maxSteps.value = Number(settings.settings.agentMaxSteps) || 15
-  webSearchProvider.value = settings.settings.webSearchProvider || 'auto'
-  tavilyApiKey.value = settings.settings.tavilyApiKey || ''
   const raw = settings.settings.agentMcpServers
   const text = raw == null ? '' : String(raw)
   mcpServersJson.value = text
@@ -259,8 +255,6 @@ async function saveHotkeys() {
 // 编辑即保存：普通字段直接落库
 function saveAgent() {
   settings.set('agentMaxSteps', Number(maxSteps.value) || 15)
-  settings.set('webSearchProvider', webSearchProvider.value || 'auto')
-  settings.set('tavilyApiKey', tavilyApiKey.value.trim() || null)
 }
 function mcpDiagnosticText(d) {
   const codes = {
@@ -1025,26 +1019,6 @@ async function openLogFolder() {
                     {{ computerEnabled ? '已启用' : '已停用' }}
                   </button>
                 </div>
-              </div>
-              <div class="grid grid-cols-2 gap-3 max-w-md">
-                <label>
-                  <span class="field-label">联网搜索通道</span>
-                  <select v-model="webSearchProvider" class="field-input" @change="saveAgent">
-                    <option value="auto">自动（有 Tavily Key 则优先）</option>
-                    <option value="tavily">Tavily（需 Key）</option>
-                    <option value="ddg">DuckDuckGo（免 Key）</option>
-                  </select>
-                </label>
-                <label>
-                  <span class="field-label">Tavily API Key（可选）</span>
-                  <input
-                    v-model="tavilyApiKey"
-                    type="password"
-                    placeholder="留空则用 DuckDuckGo"
-                    class="field-input"
-                    @change="saveAgent"
-                  />
-                </label>
               </div>
               <label class="block max-w-2xl">
                 <span class="field-label">MCP 服务器配置（JSON，可选）</span>

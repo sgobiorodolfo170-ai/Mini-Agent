@@ -4,7 +4,6 @@ const { execFile } = require('child_process')
 const { assertAllowed, readFileAllowed, writeFileAllowed, updateFileAllowed } = require('./guard')
 const { applyPatch } = require('./apply-patch')
 const { truncateText } = require('./truncate')
-const { webSearch } = require('./web-search')
 const { createBrowserSession } = require('./browser-session')
 const { withMcpServer } = require('./mcp-client')
 const { createCanvasTools } = require('./canvas-tools')
@@ -377,26 +376,26 @@ function defineTools(ctx) {
         return hits.join('\n') || '(无匹配)'
       }
     },
-    {
-      name: 'web_search',
-      risk: 'readonly',
-      description:
-        '联网搜索并返回「标题+URL+摘要」列表（配置 Tavily Key 时优先 Tavily，否则用 DuckDuckGo 免 Key 端点）',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: '搜索关键词' },
-          provider: { type: 'string', description: '搜索通道: auto(默认)/tavily/ddg' }
-        },
-        required: ['query']
-      },
-      handler: async ({ query, provider }) =>
-        webSearch({
-          query,
-          provider: provider || ctx.webSearchProvider || 'auto',
-          tavilyKey: ctx.tavilyKey
-        })
-    },
+    // 联网搜索由当前供应商模型执行：只有 Responses 协议支持内置 web_search，
+    // 其他协议不注册该工具（ctx.webSearch 由运行入口按协议注入）。
+    ...(ctx.webSearch
+      ? [
+          {
+            name: 'web_search',
+            risk: 'readonly',
+            description:
+              '联网搜索：由当前供应商模型（Responses 协议）检索并回答，返回答案与来源链接',
+            parameters: {
+              type: 'object',
+              properties: {
+                query: { type: 'string', description: '搜索关键词或问题' }
+              },
+              required: ['query']
+            },
+            handler: async ({ query }) => ctx.webSearch({ query })
+          }
+        ]
+      : []),
     {
       name: 'update_todo',
       risk: 'readonly',

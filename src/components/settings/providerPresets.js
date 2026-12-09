@@ -67,6 +67,24 @@ export const PROVIDER_PRESETS = [
   }
 ]
 
+// 供应商接口协议：自定义供应商可选 Chat Completions 或 OpenAI Responses。
+export const PROVIDER_PROTOCOLS = [
+  {
+    value: 'chat_completions',
+    label: 'Chat Completions',
+    hint: '通用兼容模式，请求 /chat/completions'
+  },
+  {
+    value: 'responses',
+    label: 'Responses',
+    hint: 'OpenAI Responses 协议，请求 /responses'
+  }
+]
+
+export function protocolLabel(protocol) {
+  return protocol === 'responses' ? 'Responses 协议' : 'Chat Completions'
+}
+
 export function baseUrlHost(url) {
   const text = String(url || '').trim()
   if (!text) return ''

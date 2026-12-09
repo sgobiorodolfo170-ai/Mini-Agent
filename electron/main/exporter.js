@@ -131,6 +131,7 @@ async function importAll(db, srcPath, { encryptSecret = (s) => s } = {}) {
         'id',
         'name',
         'base_url',
+        'protocol',
         'rotation_strategy',
         'probe_interval_min',
         'probe_model',
@@ -140,7 +141,11 @@ async function importAll(db, srcPath, { encryptSecret = (s) => s } = {}) {
         'updated_at',
         'deleted_at'
       ],
-      data.providers || []
+      // 旧备份没有 protocol 字段：按默认协议恢复，避免 NOT NULL 约束失败。
+      (data.providers || []).map((p) => ({
+        ...p,
+        protocol: p.protocol === 'responses' ? 'responses' : 'chat_completions'
+      }))
     )
     ins('key_events', ['id', 'api_key_id', 'kind', 'result', 'detail', 'at'], data.keyEvents || [])
     ins(

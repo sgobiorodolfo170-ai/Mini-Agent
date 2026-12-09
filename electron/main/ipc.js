@@ -97,6 +97,7 @@ function providerOut(p) {
     id: p.id,
     name: p.name,
     baseUrl: p.base_url,
+    protocol: p.protocol === 'responses' ? 'responses' : 'chat_completions',
     rotationStrategy: p.rotation_strategy,
     probeIntervalMin: p.probe_interval_min,
     probeModel: p.probe_model,
@@ -111,11 +112,15 @@ async function probeOne(db, keyId) {
   const p = repos.getProvider(db, k.provider_id)
   if (!p) throw new Error('供应商不存在')
   const models = safeParse(p.models, []) || []
-  const model = p.probe_model || (models[0] && models[0].id) || 'gpt-3.5-turbo'
+  const model =
+    p.probe_model ||
+    (models[0] && models[0].id) ||
+    (p.protocol === 'responses' ? 'gpt-4o-mini' : 'gpt-3.5-turbo')
   const r = await probeKey({
     baseUrl: p.base_url,
     apiKey: await decryptSecret(k.secret_enc),
-    model
+    model,
+    protocol: p.protocol
   })
   // 400/404 on the probe call means auth passed but model/params are wrong — key is alive.
   const mapped = r.kind === 'bad_request' ? 'ok' : r.kind

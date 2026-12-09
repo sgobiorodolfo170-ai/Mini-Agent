@@ -83,7 +83,8 @@ async function titleConversation(deps, { conversationId, content }) {
         const r = await chatOnce({
           baseUrl: provider.base_url,
           apiKey: await decryptSecret(key.secretEnc),
-          payload
+          payload,
+          protocol: provider.protocol
         })
         repos.updateKeyStatus(db, key.id, {
           ...scheduler.applyKeyResult(key, 'ok', Date.now()),

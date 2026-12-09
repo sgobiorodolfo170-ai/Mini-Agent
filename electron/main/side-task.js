@@ -93,7 +93,12 @@ async function send({ id, conversationId, content, history, useContext } = {}) {
       exclude.push(key.id)
       try {
         const r = await chatStream(
-          { baseUrl: provider.base_url, apiKey: await decryptSecret(key.secretEnc), payload },
+          {
+            baseUrl: provider.base_url,
+            apiKey: await decryptSecret(key.secretEnc),
+            payload,
+            protocol: provider.protocol
+          },
           {
             signal: ac.signal,
             onDelta: (d) => {

@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import UiDialog from '../UiDialog.vue'
 import UiIcon from '../UiIcon.vue'
 import ProviderBrandMark from './ProviderBrandMark.vue'
-import { PROVIDER_PRESETS, baseUrlHost } from './providerPresets'
+import { PROVIDER_PRESETS, PROVIDER_PROTOCOLS, baseUrlHost } from './providerPresets'
 import { useSettingsStore } from '../../stores/settings'
 import { useUiStore } from '../../stores/ui'
 
@@ -13,7 +13,7 @@ const emit = defineEmits(['close', 'created'])
 const store = useSettingsStore()
 const ui = useUiStore()
 
-const form = ref({ name: '', baseUrl: '' })
+const form = ref({ name: '', baseUrl: '', protocol: 'chat_completions' })
 const submitting = ref(false)
 const attempted = ref(false)
 const touched = ref({ name: false, url: false })
@@ -40,11 +40,13 @@ const showNameError = computed(() => (touched.value.name || attempted.value) && 
 const showUrlError = computed(() => (touched.value.url || attempted.value) && !!urlError.value)
 
 function applyPreset(preset) {
-  form.value = { name: preset.name, baseUrl: preset.baseUrl }
+  form.value = { name: preset.name, baseUrl: preset.baseUrl, protocol: 'chat_completions' }
 }
 
 function chooseCustom() {
-  if (selectedId.value !== 'custom') form.value = { name: '', baseUrl: '' }
+  if (selectedId.value !== 'custom') {
+    form.value = { ...form.value, name: '', baseUrl: '' }
+  }
 }
 
 async function submitCreate() {
@@ -63,6 +65,7 @@ async function submitCreate() {
     const id = await store.saveProvider({
       name: form.value.name.trim(),
       baseUrl: form.value.baseUrl.trim(),
+      protocol: form.value.protocol,
       models: []
     })
     ui.toast('供应商已创建，可继续添加 Key 并拉取模型', 'success')
@@ -79,7 +82,8 @@ async function submitCreate() {
   <UiDialog :open="open" title="添加供应商" width="640px" @close="emit('close')">
     <div class="space-y-5">
       <p class="text-xs leading-5 text-ink-muted">
-        选择常用服务可一键填入地址；也可以接入任意兼容 OpenAI Chat Completions 的中转服务。
+        选择常用服务可一键填入地址；也可以接入任意兼容 OpenAI Chat Completions 或 Responses
+        的中转服务。
       </p>
 
       <div>
@@ -172,6 +176,35 @@ async function submitCreate() {
             {{ urlError }}
           </span>
         </label>
+      </div>
+
+      <div v-if="selectedId === 'custom'">
+        <span class="field-label">接口协议</span>
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label
+            v-for="opt in PROVIDER_PROTOCOLS"
+            :key="opt.value"
+            class="cursor-pointer rounded-lg border px-3 py-2 transition-colors"
+            :class="
+              form.protocol === opt.value
+                ? 'border-brand bg-brand-soft'
+                : 'border-line-subtle hover:border-line-control'
+            "
+          >
+            <input
+              v-model="form.protocol"
+              type="radio"
+              class="sr-only"
+              :value="opt.value"
+              :data-testid="`p-protocol-${opt.value}`"
+            />
+            <span class="text-xs font-medium text-ink-primary">{{ opt.label }}</span>
+            <span class="mt-0.5 block text-[11px] leading-4 text-ink-muted">{{ opt.hint }}</span>
+          </label>
+        </div>
+        <p class="mt-1.5 text-[11px] text-ink-muted">
+          Responses 需要服务端支持 OpenAI Responses 接口；不确定时保持 Chat Completions。
+        </p>
       </div>
 
       <div

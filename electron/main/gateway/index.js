@@ -279,7 +279,12 @@ async function startStream({ conversationId, assistantMsgId, kbIds, attachments 
       active.set(assistantMsgId, entry)
       try {
         const r = await chatStream(
-          { baseUrl: provider.base_url, apiKey: await decryptSecret(key.secretEnc), payload },
+          {
+            baseUrl: provider.base_url,
+            apiKey: await decryptSecret(key.secretEnc),
+            payload,
+            protocol: provider.protocol
+          },
           {
             signal: ac.signal,
             onDelta: (d) => {
@@ -619,7 +624,8 @@ async function optimizePrompt({ conversationId, content } = {}) {
       const r = await chatOnce({
         baseUrl: provider.base_url,
         apiKey: await decryptSecret(key.secretEnc),
-        payload
+        payload,
+        protocol: provider.protocol
       })
       repos.updateKeyStatus(db, key.id, {
         ...scheduler.applyKeyResult(key, 'ok', Date.now()),

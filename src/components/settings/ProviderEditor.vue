@@ -4,7 +4,7 @@ import StatusBadge from '../StatusBadge.vue'
 import UiIcon from '../UiIcon.vue'
 import ProviderBrandMark from './ProviderBrandMark.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
-import { presetForProvider } from './providerPresets'
+import { PROVIDER_PROTOCOLS, presetForProvider, protocolLabel } from './providerPresets'
 import { useSettingsStore } from '../../stores/settings'
 import { useUiStore } from '../../stores/ui'
 
@@ -22,6 +22,7 @@ const draft = ref({
   id: props.provider.id,
   name: props.provider.name || '',
   baseUrl: props.provider.baseUrl || '',
+  protocol: props.provider.protocol === 'responses' ? 'responses' : 'chat_completions',
   rotationStrategy: props.provider.rotationStrategy || 'failover',
   probeIntervalMin: Number(props.provider.probeIntervalMin) || 30,
   probeModel: props.provider.probeModel || '',
@@ -247,9 +248,53 @@ function openParamEditor(id) {
   paramTarget.value = paramTarget.value === id ? '' : id
 }
 
+// 模型参数的常用档位：选择框优先给出常见配置，已有非标准值会作为「当前值」保留。
+const MAX_TOKENS_OPTIONS = [
+  { value: '', label: '不设置（服务端默认）' },
+  { value: 1024, label: '1K（1,024）' },
+  { value: 2048, label: '2K（2,048）' },
+  { value: 4096, label: '4K（4,096）' },
+  { value: 8192, label: '8K（8,192）' },
+  { value: 16384, label: '16K（16,384）' },
+  { value: 32768, label: '32K（32,768）' },
+  { value: 65536, label: '64K（65,536）' }
+]
+
+const CONTEXT_WINDOW_OPTIONS = [
+  { value: '', label: '不设置' },
+  { value: 8192, label: '8K（8,192）' },
+  { value: 16384, label: '16K（16,384）' },
+  { value: 32768, label: '32K（32,768）' },
+  { value: 65536, label: '64K（65,536）' },
+  { value: 131072, label: '128K（131,072）' },
+  { value: 200000, label: '200K（200,000）' },
+  { value: 262144, label: '256K（262,144）' },
+  { value: 1048576, label: '1M（1,048,576）' }
+]
+
+const MAX_CHARS_OPTIONS = [
+  { value: '', label: '默认（12,000）' },
+  { value: 4000, label: '4,000' },
+  { value: 8000, label: '8,000' },
+  { value: 12000, label: '12,000' },
+  { value: 20000, label: '20,000' },
+  { value: 32000, label: '32,000' },
+  { value: 64000, label: '64,000' },
+  { value: 128000, label: '128,000' }
+]
+
 function modelParam(m, field) {
   const v = m && m[field]
   return v === undefined || v === null ? '' : v
+}
+
+// 当前值不在常用档位时追加一项，保证旧配置可见且保存时不被覆盖。
+function paramOptions(base, m, field) {
+  const current = modelParam(m, field)
+  if (current === '' || base.some((o) => String(o.value) === String(current))) return base
+  const n = Number(current)
+  const text = Number.isFinite(n) ? n.toLocaleString('zh-CN') : String(current)
+  return [...base, { value: current, label: `当前值 ${text}` }]
 }
 
 function setModelParam(m, field, value) {
@@ -305,6 +350,7 @@ async function save() {
       id: props.provider.id,
       name: draft.value.name.trim(),
       baseUrl: draft.value.baseUrl.trim(),
+      protocol: draft.value.protocol,
       rotationStrategy: draft.value.rotationStrategy,
       probeIntervalMin: Math.max(1, Number(draft.value.probeIntervalMin) || 30),
       probeModel: draft.value.probeModel.trim() || null,
@@ -365,7 +411,7 @@ async function requestClose() {
               {{ draft.name || '未命名供应商' }}
             </h2>
             <span class="badge" :class="connection.cls">{{ connection.label }}</span>
-            <span class="badge bg-subtle text-ink-muted">OpenAI 兼容</span>
+            <span class="badge bg-subtle text-ink-muted">{{ protocolLabel(draft.protocol) }}</span>
           </div>
           <p class="mt-1 truncate font-code text-xs text-ink-muted" :title="draft.baseUrl">
             {{ draft.baseUrl || '尚未填写服务地址' }}
@@ -419,7 +465,7 @@ async function requestClose() {
       <div>
         <h3 class="text-sm font-semibold text-ink-primary">基础信息</h3>
         <p class="mt-0.5 text-xs text-ink-muted">
-          服务地址需指向兼容 OpenAI Chat Completions 的接口根路径（通常以 /v1 结尾）。
+          服务地址需指向兼容 OpenAI 的接口根路径（通常以 /v1 结尾）；协议决定请求路径。
         </p>
       </div>
       <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -455,6 +501,35 @@ async function requestClose() {
             >修改后可点「拉取模型」验证地址与 Key（需先添加 Key）。</span
           >
         </label>
+      </div>
+      <div>
+        <span class="field-label">接口协议</span>
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label
+            v-for="opt in PROVIDER_PROTOCOLS"
+            :key="opt.value"
+            class="cursor-pointer rounded-lg border px-3 py-2 transition-colors"
+            :class="
+              draft.protocol === opt.value
+                ? 'border-brand bg-brand-soft'
+                : 'border-line-subtle hover:border-line-control'
+            "
+          >
+            <input
+              v-model="draft.protocol"
+              type="radio"
+              class="sr-only"
+              :value="opt.value"
+              :data-testid="`p-protocol-${opt.value}`"
+            />
+            <span class="text-xs font-medium text-ink-primary">{{ opt.label }}</span>
+            <span class="mt-0.5 block text-[11px] leading-4 text-ink-muted">{{ opt.hint }}</span>
+          </label>
+        </div>
+        <span class="field-help">
+          切换后保存生效；「测试连接」始终使用已保存的协议。不确定服务端能力时保持 Chat
+          Completions。
+        </span>
       </div>
     </section>
 
@@ -565,41 +640,56 @@ async function requestClose() {
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label>
                 <span class="field-label !text-xs">最大输出长度（tokens）</span>
-                <input
+                <select
                   :value="modelParam(m, 'maxTokens')"
-                  type="number"
-                  min="1"
-                  placeholder="服务端默认"
                   data-testid="model-max-tokens"
                   class="field-input !h-8 text-xs"
-                  @input="setModelParam(m, 'maxTokens', $event.target.value)"
-                />
+                  @change="setModelParam(m, 'maxTokens', $event.target.value)"
+                >
+                  <option
+                    v-for="opt in paramOptions(MAX_TOKENS_OPTIONS, m, 'maxTokens')"
+                    :key="String(opt.value)"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </option>
+                </select>
                 <span class="field-help !mt-0.5">max_tokens</span>
               </label>
               <label>
                 <span class="field-label !text-xs">上下文窗口（tokens）</span>
-                <input
+                <select
                   :value="modelParam(m, 'contextWindow')"
-                  type="number"
-                  min="1"
-                  placeholder="如 128000"
                   data-testid="model-context-window"
                   class="field-input !h-8 text-xs"
-                  @input="setModelParam(m, 'contextWindow', $event.target.value)"
-                />
+                  @change="setModelParam(m, 'contextWindow', $event.target.value)"
+                >
+                  <option
+                    v-for="opt in paramOptions(CONTEXT_WINDOW_OPTIONS, m, 'contextWindow')"
+                    :key="String(opt.value)"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </option>
+                </select>
                 <span class="field-help !mt-0.5">用于预估上下文占用</span>
               </label>
               <label>
                 <span class="field-label !text-xs">历史消息预算（字符）</span>
-                <input
+                <select
                   :value="modelParam(m, 'maxChars')"
-                  type="number"
-                  min="1"
-                  placeholder="默认 12000"
                   data-testid="model-max-chars"
                   class="field-input !h-8 text-xs"
-                  @input="setModelParam(m, 'maxChars', $event.target.value)"
-                />
+                  @change="setModelParam(m, 'maxChars', $event.target.value)"
+                >
+                  <option
+                    v-for="opt in paramOptions(MAX_CHARS_OPTIONS, m, 'maxChars')"
+                    :key="String(opt.value)"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </option>
+                </select>
                 <span class="field-help !mt-0.5">进入请求的历史正文上限</span>
               </label>
             </div>

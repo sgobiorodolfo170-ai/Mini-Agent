@@ -40,8 +40,7 @@ beforeAll(() => {
       good: { command: 'node', args: ['-e', 'process.exit(0)'] },
       dead: { command: 'definitely-not-exist-cmd-xyz', args: [] }
     },
-    tavilyKey: '',
-    webSearchProvider: 'auto',
+    webSearch: async ({ query }) => `联网搜索结果：${query}`,
     searchWorkspaceIndex: async (query, options) => ({
       kbId: 'kb-project',
       blocks: [{ n: 1, title: 'src/app.ts', text: query, score: 0.9 }],
@@ -492,34 +491,15 @@ describe('grep_files searches file contents', () => {
   })
 })
 
-describe('web_search routes through the provider layer', () => {
-  it('delegates to DuckDuckGo when no key (auto)', async () => {
-    vi.stubGlobal('fetch', async () => ({
-      ok: true,
-      text: async () =>
-        '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2Fx&amp;rut=1">搜索结果</a>'
-    }))
+describe('web_search delegates to the current provider model', () => {
+  it('passes the query to the injected search runner', async () => {
     const r = await map.web_search.handler({ query: 'miniagent 工具' })
-    vi.unstubAllGlobals()
-    expect(r).toContain('搜索结果')
-    expect(r).toContain('https://a.example/x')
+    expect(r).toContain('联网搜索结果：miniagent 工具')
   })
 
-  it('uses Tavily when key present (auto)', async () => {
-    vi.stubGlobal('fetch', async (url) => ({
-      ok: true,
-      json: async () => ({ results: [{ title: 'T', url: String(url), content: 'C' }] }),
-      text: async () => ''
-    }))
-    ctx.tavilyKey = 'tvly-test'
-    const r = await map.web_search.handler({ query: 'q' })
-    vi.unstubAllGlobals()
-    ctx.tavilyKey = ''
-    expect(r).toContain('api.tavily.com')
-  })
-
-  it('rejects empty query', async () => {
-    await expect(map.web_search.handler({ query: ' ' })).rejects.toThrow(/搜索词/)
+  it('is not registered when the provider cannot search', () => {
+    const names = defineTools({ ...ctx, webSearch: null }).map((t) => t.name)
+    expect(names).not.toContain('web_search')
   })
 })
 

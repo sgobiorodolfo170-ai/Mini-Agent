@@ -50,16 +50,21 @@ function getProvider(db, id) {
   return db.prepare('SELECT * FROM providers WHERE id = ? AND deleted_at IS NULL').get(id)
 }
 
+// 接口协议只允许两种取值：未识别值一律回落到通用的 Chat Completions。
+const protocolFor = (value) => (value === 'responses' ? 'responses' : 'chat_completions')
+
 function saveProvider(db, p) {
   const t = now()
   const models = JSON.stringify(Array.isArray(p.models) ? p.models : [])
+  const protocol = protocolFor(p.protocol)
   if (p.id) {
     db.prepare(
-      `UPDATE providers SET name=?, base_url=?, rotation_strategy=?, probe_interval_min=?,
+      `UPDATE providers SET name=?, base_url=?, protocol=?, rotation_strategy=?, probe_interval_min=?,
        probe_model=?, enabled=?, models=?, updated_at=? WHERE id=?`
     ).run(
       p.name,
       p.baseUrl,
+      protocol,
       p.rotationStrategy || 'failover',
       p.probeIntervalMin ?? 30,
       p.probeModel || null,
@@ -72,12 +77,13 @@ function saveProvider(db, p) {
   }
   const id = uid()
   db.prepare(
-    `INSERT INTO providers(id, name, base_url, rotation_strategy, probe_interval_min, probe_model,
-     enabled, models, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`
+    `INSERT INTO providers(id, name, base_url, protocol, rotation_strategy, probe_interval_min,
+     probe_model, enabled, models, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     id,
     p.name,
     p.baseUrl,
+    protocol,
     p.rotationStrategy || 'failover',
     p.probeIntervalMin ?? 30,
     p.probeModel || null,

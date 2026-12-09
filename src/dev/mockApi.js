@@ -49,8 +49,6 @@ function install() {
       showBall: true,
       closeToTray: true,
       agentMaxSteps: 15,
-      webSearchProvider: 'auto',
-      tavilyApiKey: null,
       agentMcpServers: null,
       kbEmbedCpuLevel: 'low',
       agentHooks: '[]',
@@ -71,6 +69,7 @@ function install() {
       id: 'prov-mock',
       name: 'Mock 服务',
       baseUrl: 'https://api.mock.local/v1',
+      protocol: 'chat_completions',
       rotationStrategy: 'failover',
       probeIntervalMin: 30,
       probeModel: 'mock-chat',
@@ -519,6 +518,7 @@ function install() {
         const created = Object.assign(
           {
             id: uid('prov'),
+            protocol: 'chat_completions',
             rotationStrategy: 'failover',
             probeIntervalMin: 30,
             probeModel: null,

@@ -196,6 +196,7 @@ async function judgeRun(deps, runId) {
         {
           baseUrl: provider.base_url,
           apiKey: await decrypt(key.secretEnc),
+          protocol: provider.protocol,
           payload: {
             model,
             messages,

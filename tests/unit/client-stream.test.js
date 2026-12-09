@@ -278,3 +278,188 @@ describe('chatStream', () => {
     ).rejects.toMatchObject({ name: 'AbortError' })
   })
 })
+
+describe('chatStream · Responses 协议', () => {
+  const responsesPayload = {
+    model: 'gpt-4.1',
+    messages: [
+      { role: 'system', content: '系统提示' },
+      { role: 'user', content: '你好' }
+    ],
+    stream: true,
+    max_tokens: 128,
+    tools: [
+      {
+        type: 'function',
+        function: { name: 'read_file', description: '读文件', parameters: { type: 'object' } }
+      }
+    ]
+  }
+
+  it('请求 /responses 并翻译请求体', async () => {
+    let calledUrl = ''
+    let calledBody = null
+    const res = {
+      ok: true,
+      status: 200,
+      body: sseBody(['data: {"type":"response.completed","response":{"status":"completed"}}\n\n'])
+    }
+    await chatStream(
+      { baseUrl: 'https://x/v1', apiKey: 'sk', payload: responsesPayload, protocol: 'responses' },
+      {
+        fetchImpl: async (url, options) => {
+          calledUrl = url
+          calledBody = JSON.parse(options.body)
+          return res
+        }
+      }
+    )
+    expect(calledUrl).toBe('https://x/v1/responses')
+    expect(calledBody.instructions).toBe('系统提示')
+    expect(calledBody.input).toEqual([{ role: 'user', content: '你好' }])
+    expect(calledBody.max_output_tokens).toBe(128)
+    expect(calledBody.tools).toEqual([
+      {
+        type: 'function',
+        name: 'read_file',
+        description: '读文件',
+        parameters: { type: 'object' }
+      }
+    ])
+  })
+
+  it('把工具调用历史翻译成 function_call / function_call_output', async () => {
+    let calledBody = null
+    const res = {
+      ok: true,
+      status: 200,
+      body: sseBody(['data: {"type":"response.completed","response":{"status":"completed"}}\n\n'])
+    }
+    await chatStream(
+      {
+        baseUrl: 'https://x/v1',
+        apiKey: 'sk',
+        protocol: 'responses',
+        payload: {
+          model: 'gpt-4.1',
+          stream: true,
+          messages: [
+            { role: 'system', content: '你是 Agent' },
+            { role: 'user', content: '读文件' },
+            {
+              role: 'assistant',
+              content: '',
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'read_file', arguments: '{"path":"C:/a"}' }
+                }
+              ]
+            },
+            { role: 'tool', tool_call_id: 'call_1', content: '文件内容' }
+          ]
+        }
+      },
+      {
+        fetchImpl: async (_url, options) => {
+          calledBody = JSON.parse(options.body)
+          return res
+        }
+      }
+    )
+    expect(calledBody.input).toEqual([
+      { role: 'user', content: '读文件' },
+      { type: 'function_call', call_id: 'call_1', name: 'read_file', arguments: '{"path":"C:/a"}' },
+      { type: 'function_call_output', call_id: 'call_1', output: '文件内容' }
+    ])
+  })
+
+  it('累加 output_text.delta 并映射用量与截断原因', async () => {
+    const deltas = []
+    const res = {
+      ok: true,
+      status: 200,
+      body: sseBody([
+        'data: {"type":"response.output_text.delta","delta":"你"}\n\n',
+        'data: {"type":"response.output_text.delta","delta":"好"}\n\n',
+        'data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":3,"output_tokens":5,"total_tokens":8}}}\n\n'
+      ])
+    }
+    const r = await chatStream(
+      { baseUrl: 'https://x/v1', apiKey: 'sk', payload: responsesPayload, protocol: 'responses' },
+      { fetchImpl: async () => res, onDelta: (d) => deltas.push(d) }
+    )
+    expect(deltas).toEqual(['你', '好'])
+    expect(r.content).toBe('你好')
+    expect(r.finishReason).toBe('length')
+    expect(r.usage).toEqual({ prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 })
+  })
+
+  it('把 function_call 事件还原成 chat 形态的 toolCalls', async () => {
+    const res = {
+      ok: true,
+      status: 200,
+      body: sseBody([
+        'data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"read_file","arguments":""}}\n\n',
+        'data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\\"path\\":"}\n\n',
+        'data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"\\"C:/a\\"}"}\n\n',
+        'data: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"read_file","arguments":"{\\"path\\":\\"C:/a\\"}"}}\n\n',
+        'data: {"type":"response.completed","response":{"status":"completed"}}\n\n'
+      ])
+    }
+    const r = await chatStream(
+      { baseUrl: 'https://x/v1', apiKey: 'sk', payload: responsesPayload, protocol: 'responses' },
+      { fetchImpl: async () => res }
+    )
+    expect(r.toolCalls).toHaveLength(1)
+    expect(r.toolCalls[0].id).toBe('call_1')
+    expect(r.toolCalls[0].function.name).toBe('read_file')
+    expect(JSON.parse(r.toolCalls[0].function.arguments)).toEqual({ path: 'C:/a' })
+    expect(r.finishReason).toBe('stop')
+  })
+
+  it('非流式调用解析 JSON 响应', async () => {
+    const res = {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            content: [{ type: 'output_text', text: 'pong' }]
+          }
+        ],
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
+      })
+    }
+    const r = await chatStream(
+      {
+        baseUrl: 'https://x/v1',
+        apiKey: 'sk',
+        payload: { ...responsesPayload, stream: false },
+        protocol: 'responses'
+      },
+      { fetchImpl: async () => res }
+    )
+    expect(r.content).toBe('pong')
+    expect(r.usage).toEqual({ prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 })
+  })
+
+  it('response.failed 抛 GatewayError', async () => {
+    const res = {
+      ok: true,
+      status: 200,
+      body: sseBody([
+        'data: {"type":"response.failed","response":{"error":{"message":"overloaded"}}}\n\n'
+      ])
+    }
+    await expect(
+      chatStream(
+        { baseUrl: 'https://x/v1', apiKey: 'sk', payload: responsesPayload, protocol: 'responses' },
+        { fetchImpl: async () => res }
+      )
+    ).rejects.toMatchObject({ kind: 'retryable', message: 'overloaded' })
+  })
+})

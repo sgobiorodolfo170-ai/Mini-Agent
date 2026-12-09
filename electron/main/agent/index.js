@@ -20,7 +20,13 @@ const {
 const path = require('path')
 const repos = require('../../store/repos')
 const dbm = require('../../store/db')
-const { chatStream, chatOnce, GatewayError } = require('../gateway/client')
+const {
+  chatStream,
+  chatOnce,
+  GatewayError,
+  normalizeProtocol,
+  PROTOCOLS
+} = require('../gateway/client')
 const scheduler = require('../gateway/scheduler')
 const title = require('../gateway/title')
 const {
@@ -41,6 +47,7 @@ const { parsePowerShell } = require('./command-parser')
 const { loadPolicy, evaluateParsed } = require('./command-policy')
 const sandboxExecutor = require('./sandbox/executor')
 const { runAgentLoop } = require('./loop')
+const { webSearch } = require('./web-search')
 const {
   trimAgentMessages,
   planAgentContext,
@@ -1510,8 +1517,14 @@ async function doAgentRun({
     computer: computerFacade,
     mcpServers: mcpConfig.servers,
     mcpDiagnostics: mcpConfig.diagnostics,
-    tavilyKey: settings.tavilyApiKey || '',
-    webSearchProvider: settings.webSearchProvider || 'auto',
+    // 联网搜索：只有 Responses 协议支持模型内置 web_search；其他协议不注册该工具。
+    webSearch:
+      normalizeProtocol(provider && provider.protocol) === PROTOCOLS.RESPONSES
+        ? ({ query }) =>
+            withKeyRetry(db, provider, (apiKey) =>
+              webSearch({ baseUrl: provider.base_url, apiKey, model, query })
+            )
+        : null,
     searchWorkspaceIndex: conv?.projectId
       ? (query, options) => retrieveProjectKb(db, conv.projectId, query, options)
       : null,
@@ -1811,6 +1824,7 @@ async function doAgentRun({
       {
         baseUrl: provider.base_url,
         apiKey,
+        protocol: provider.protocol,
         payload: {
           model,
           stream: true,
@@ -1901,7 +1915,7 @@ async function doAgentRun({
     if (Number(params.topP) > 0) payload.top_p = Number(params.topP)
     streamedContent = ''
     const r = await chatStream(
-      { baseUrl: provider.base_url, apiKey, payload },
+      { baseUrl: provider.base_url, apiKey, payload, protocol: provider.protocol },
       {
         signal: state.ac.signal,
         timeouts: settings.agentStreamTimeouts,
