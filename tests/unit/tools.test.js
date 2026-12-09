@@ -100,6 +100,15 @@ describe('file tools honor the authorized-directory guard', () => {
     expect(fs.readFileSync(nested, 'utf8')).toBe('写入内容')
   })
 
+  it('list_dir supports recursive listing with relative paths', async () => {
+    fs.mkdirSync(path.join(dir, 'deep', 'nested'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'deep', 'nested', 'x.txt'), 'x')
+    const result = await map.list_dir.handler({ path: dir, recursive: true, maxDepth: 3 })
+    expect(result).toContain('[目录] ' + path.join('deep'))
+    expect(result).toContain('[文件] ' + path.join('deep', 'nested', 'x.txt'))
+    fs.rmSync(path.join(dir, 'deep'), { recursive: true, force: true })
+  })
+
   it('read_file supports offset/limit with line numbers', async () => {
     const file = path.join(dir, 'lines.txt')
     fs.writeFileSync(file, 'l1\nl2\nl3\nl4')
@@ -527,6 +536,7 @@ describe('update_todo manages the run task list', () => {
 
 describe('save_memory writes the run memory file', () => {
   it('saves and updates via the injected memoryPath', async () => {
+    expect(map.save_memory.description).toContain('不要保存临时测试结论')
     const r1 = await map.save_memory.handler({ name: '用户偏好', content: '中文回复' })
     expect(r1).toContain('已保存')
     const r2 = await map.save_memory.handler({ name: '用户偏好', content: '简洁中文' })

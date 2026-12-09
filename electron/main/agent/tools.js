@@ -90,27 +90,59 @@ function runPowerShell(command, cwd, timeoutMs = 60000, opts = {}) {
 
 // Built-in tool set.
 // ctx: { authorizedDirs, workingDir, clipboard, shell, todo, spawnAgent, memoryPath,
-//        browserFactory, mcpServers, tavilyKey, webSearchProvider }
+//        browserFactory, mcpServers, webSearch }
 function defineTools(ctx) {
   const tools = [
     {
       name: 'list_dir',
       risk: 'readonly',
-      description: '列出目录内容（限授权目录）',
+      description: '列出目录内容（限授权目录；recursive=true 时递归列出相对路径，适合查看项目树）',
       parameters: {
         type: 'object',
-        properties: { path: { type: 'string', description: '目录绝对路径' } },
+        properties: {
+          path: { type: 'string', description: '目录绝对路径' },
+          recursive: { type: 'boolean', description: '可选，递归列出子目录（默认 false）' },
+          maxDepth: { type: 'number', description: '可选，递归最大深度（默认 3，最大 6）' }
+        },
         required: ['path']
       },
-      handler: async ({ path: p }) => {
-        const realPath = assertAllowed(ctx.authorizedDirs, p)
-        const es = fs.readdirSync(realPath, { withFileTypes: true })
-        return (
-          es
-            .slice(0, 200)
-            .map((e) => (e.isDirectory() ? '[目录] ' : '[文件] ') + e.name)
-            .join('\n') || '(空目录)'
-        )
+      handler: async ({ path: p, recursive, maxDepth }) => {
+        const root = assertAllowed(ctx.authorizedDirs, p)
+        if (!recursive) {
+          const es = fs.readdirSync(root, { withFileTypes: true })
+          return (
+            es
+              .slice(0, 200)
+              .map((e) => (e.isDirectory() ? '[目录] ' : '[文件] ') + e.name)
+              .join('\n') || '(空目录)'
+          )
+        }
+        const depthLimit = Math.max(1, Math.min(6, Math.trunc(Number(maxDepth)) || 3))
+        const out = []
+        const maxEntries = 500
+        function walk(d, depth) {
+          if (out.length >= maxEntries) return
+          let es
+          try {
+            es = fs.readdirSync(assertAllowed(ctx.authorizedDirs, d), { withFileTypes: true })
+          } catch {
+            return
+          }
+          for (const e of es) {
+            if (out.length >= maxEntries) return
+            const fp = path.join(d, e.name)
+            const rel = path.relative(root, fp)
+            if (e.isDirectory()) {
+              out.push('[目录] ' + rel)
+              if (depth < depthLimit) walk(fp, depth + 1)
+            } else {
+              out.push('[文件] ' + rel)
+            }
+          }
+        }
+        walk(root, 1)
+        if (!out.length) return '(空目录)'
+        return out.join('\n') + (out.length >= maxEntries ? '\n…（已截断，最多 500 条）' : '')
       }
     },
     {
@@ -483,12 +515,12 @@ function defineTools(ctx) {
       name: 'save_memory',
       risk: 'routine',
       description:
-        '把值得长期记住的信息写入记忆文件（按 name 小节保存，每次运行开始自动注入上下文）',
+        '把稳定的用户偏好或项目事实写入长期记忆（按 name 小节保存，每次运行开始自动注入）。不要保存临时测试结论、工具当前是否可用、一次性操作步骤或命令；这些会过时并误导后续运行。',
       parameters: {
         type: 'object',
         properties: {
           name: { type: 'string', description: '记忆条目名称（短）' },
-          content: { type: 'string', description: '记忆内容' }
+          content: { type: 'string', description: '记忆内容（稳定事实或偏好，不要写临时结论）' }
         },
         required: ['name', 'content']
       },

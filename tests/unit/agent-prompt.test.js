@@ -46,6 +46,8 @@ describe('buildSystemMessage', () => {
     expect(text).toContain('当前工作目录：C:\\work\\project')
     expect(text).toContain('当前日期：2026-12-07')
     expect(text).toContain('当前权限为变更前确认')
+    expect(text).toContain('工具选择')
+    expect(text).toContain('run_command 只用于')
   })
 
   it('adds child/worktree/project/memory sections only when present', () => {
@@ -65,6 +67,8 @@ describe('buildSystemMessage', () => {
     expect(full).toContain('子 Agent')
     expect(full).toContain('ROOT RULES')
     expect(full).toContain('REMEMBER THIS')
+    expect(full).toContain('可能已过时')
+    expect(full).toContain('不要当作规则')
     expect(full.indexOf('ROOT RULES')).toBeLessThan(full.indexOf('REMEMBER THIS'))
   })
 
