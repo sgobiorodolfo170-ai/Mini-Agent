@@ -155,10 +155,21 @@ describe('电脑操作', () => {
       'computer_capture'
     ])
     const capture = calls.find((call) => call.tool === 'computer_capture')
-    const image = JSON.parse(capture.result)
-    expect(image.width).toBeGreaterThan(0)
-    expect(image.height).toBeGreaterThan(0)
-    expect(fs.existsSync(image.path)).toBe(true)
+    // 非视觉模型返回「屏幕截图 宽×高，文件：路径」；视觉模型返回多模态 JSON。
+    let summary = capture.result
+    try {
+      const parsed = JSON.parse(summary)
+      const textPart =
+        parsed && parsed.content && parsed.content.find((part) => part.type === 'text')
+      if (textPart) summary = textPart.text
+    } catch {
+      // 纯文本摘要，直接解析
+    }
+    const match = summary.match(/屏幕截图 (\d+)×(\d+)，文件：(.+)/)
+    expect(match).not.toBeNull()
+    expect(Number(match[1])).toBeGreaterThan(0)
+    expect(Number(match[2])).toBeGreaterThan(0)
+    expect(fs.existsSync(match[3].trim())).toBe(true)
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   }, 60000)
 })
