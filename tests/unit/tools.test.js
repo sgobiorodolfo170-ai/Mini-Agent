@@ -109,6 +109,24 @@ describe('file tools honor the authorized-directory guard', () => {
     fs.rmSync(path.join(dir, 'deep'), { recursive: true, force: true })
   })
 
+  it('recursive list_dir works when the authorized root is a link/alias', async () => {
+    const rootLink = path.join(os.tmpdir(), `miniagent-list-link-${process.pid}-${Date.now()}`)
+    fs.symlinkSync(dir, rootLink, process.platform === 'win32' ? 'junction' : 'dir')
+    fs.mkdirSync(path.join(dir, 'link-deep', 'nested'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'link-deep', 'nested', 'y.txt'), 'y')
+    const linked = Object.fromEntries(
+      defineTools({ ...ctx, authorizedDirs: [rootLink] }).map((t) => [t.name, t])
+    )
+    try {
+      const result = await linked.list_dir.handler({ path: rootLink, recursive: true, maxDepth: 3 })
+      expect(result).toContain('[目录] ' + path.join('link-deep'))
+      expect(result).toContain('[文件] ' + path.join('link-deep', 'nested', 'y.txt'))
+    } finally {
+      fs.rmSync(rootLink, { force: true })
+      fs.rmSync(path.join(dir, 'link-deep'), { recursive: true, force: true })
+    }
+  })
+
   it('read_file supports offset/limit with line numbers', async () => {
     const file = path.join(dir, 'lines.txt')
     fs.writeFileSync(file, 'l1\nl2\nl3\nl4')

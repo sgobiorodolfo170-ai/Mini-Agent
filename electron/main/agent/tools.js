@@ -117,6 +117,9 @@ function defineTools(ctx) {
               .join('\n') || '(空目录)'
           )
         }
+        // 递归以调用方路径为基准做授权校验；realpath 可能展开 8.3 短名或链接，
+        // 若把展开后的路径再回查授权目录，会与原始路径匹配不上。
+        const base = path.resolve(p)
         const depthLimit = Math.max(1, Math.min(6, Math.trunc(Number(maxDepth)) || 3))
         const out = []
         const maxEntries = 500
@@ -131,7 +134,7 @@ function defineTools(ctx) {
           for (const e of es) {
             if (out.length >= maxEntries) return
             const fp = path.join(d, e.name)
-            const rel = path.relative(root, fp)
+            const rel = path.relative(base, fp)
             if (e.isDirectory()) {
               out.push('[目录] ' + rel)
               if (depth < depthLimit) walk(fp, depth + 1)
@@ -140,7 +143,7 @@ function defineTools(ctx) {
             }
           }
         }
-        walk(root, 1)
+        walk(base, 1)
         if (!out.length) return '(空目录)'
         return out.join('\n') + (out.length >= maxEntries ? '\n…（已截断，最多 500 条）' : '')
       }
