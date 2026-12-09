@@ -40,3 +40,4 @@ npm run dist:publish   # 已内置 clean，并发布 GitHub Release
 
 - 本文件是 agent 的入口约定；新增构建、打包、发布规则时同步更新。
 - 发布流程与自动更新细节见 [docs/自动更新.md](docs/自动更新.md)。
+- `docs/项目概览看板.html` 由 `scripts/update-dashboard.mjs` 生成（`npm run dashboard`）：提交、docs 文档或待办变化后重跑同步；看板中的静态内容（架构、决策、风险、路线等）在该脚本 CURATED 常量区维护。

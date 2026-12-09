@@ -7,6 +7,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",
+    "dashboard": "node scripts/update-dashboard.mjs",
     "clean": "node scripts/clean.js out dist-app",
     "clean:out": "node scripts/clean.js out",
     "clean:dist": "node scripts/clean.js dist-app",
