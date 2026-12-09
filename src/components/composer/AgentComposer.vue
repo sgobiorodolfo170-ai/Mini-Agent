@@ -250,8 +250,11 @@ function pickModelItem(item) {
     nextTick(() => inputRef.value && inputRef.value.focus())
     return
   }
+  // 先取回当前供应商 id，再关闭菜单：closeModel 会清空 modelGroup，
+  // 若放在 emit 之前会导致 providerId 丢失，同名模型可能落到其他供应商。
+  const providerId = modelGroup.value
   closeModel()
-  emit('select-model', { providerId: modelGroup.value, modelId: item.id })
+  emit('select-model', { providerId, modelId: item.id })
   nextTick(() => inputRef.value && inputRef.value.focus())
 }
 

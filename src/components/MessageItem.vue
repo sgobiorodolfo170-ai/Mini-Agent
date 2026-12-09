@@ -16,6 +16,8 @@ const ui = useUiStore()
 const editing = ref(false)
 const draft = ref('')
 const copied = ref('')
+const bodyEl = ref(null)
+const editWidth = ref(0)
 
 const isUser = computed(() => props.msg.role === 'user')
 const streaming = computed(() => props.msg.status === 'streaming')
@@ -59,6 +61,9 @@ async function removeMsg() {
   if (ok) chat.deleteMessage(props.msg.id)
 }
 function startEdit() {
+  // 编辑时宽度按当前气泡实测宽度翻倍，并受对话列宽约束；高度固定为两行。
+  const rect = bodyEl.value && bodyEl.value.getBoundingClientRect()
+  editWidth.value = rect ? Math.round(rect.width * 2) : 0
   editing.value = true
   draft.value = props.msg.content
 }
@@ -127,18 +132,20 @@ function onEditKeydown(e) {
           <UiIcon name="chat" :size="13" />
         </span>
         <div
+          ref="bodyEl"
           class="min-w-0 message-text"
           :class="
             isUser
               ? 'bg-brand-soft text-ink-primary rounded-xl rounded-br-sm px-4 py-2.5'
               : 'flex-1 min-w-0 py-1'
           "
+          :style="editing && editWidth ? { width: editWidth + 'px', maxWidth: '100%' } : null"
         >
           <textarea
             v-if="editing"
             v-model="draft"
-            rows="6"
-            class="field-area message-editor h-32"
+            rows="2"
+            class="field-area message-editor"
             aria-label="编辑消息"
             @keydown="onEditKeydown"
           />

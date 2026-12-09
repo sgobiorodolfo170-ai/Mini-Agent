@@ -78,6 +78,53 @@ describe('对话全链路（真实 UI → IPC → 网关 → mock 模型服务�
     expect(await win.getByText('E2E模拟回复').count()).toBe(1)
   })
 
+  it('编辑消息：输入框固定两行，宽度按气泡翻倍', { timeout: 60000 }, async () => {
+    const { win, mock, consoleErrors } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+    await startChat(win, '请回复测试')
+    await win.getByText('E2E模拟回复').waitFor({ timeout: 25000 })
+    await win
+      .getByTestId('message-generating')
+      .first()
+      .waitFor({ state: 'detached', timeout: 20000 })
+
+    const before = await win.evaluate(() => {
+      const el = document.querySelector('[data-testid="chat-main"] .message-text.bg-brand-soft')
+      const cs = el ? getComputedStyle(el) : null
+      const r = el ? el.getBoundingClientRect() : null
+      return {
+        width: r ? r.width : 0,
+        inputWidth: r && cs ? r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) : 0
+      }
+    })
+
+    await win.getByRole('button', { name: '编辑消息' }).first().click()
+    const ta = win.locator('textarea[aria-label="编辑消息"]')
+    await ta.waitFor()
+    const after = await win.evaluate(() => {
+      const el = document.querySelector('textarea[aria-label="编辑消息"]')
+      const bubble = el ? el.closest('.message-text') : null
+      const cs = el ? getComputedStyle(el) : null
+      const r = el ? el.getBoundingClientRect() : null
+      const br = bubble ? bubble.getBoundingClientRect() : null
+      return {
+        width: r ? r.width : 0,
+        height: r ? r.height : 0,
+        bubbleWidth: br ? br.width : 0,
+        rows: el ? el.rows : 0,
+        lineHeight: cs ? parseFloat(cs.lineHeight) : 0,
+        padding: cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 0
+      }
+    })
+    console.log('MESSAGE_EDIT_METRICS', JSON.stringify({ before, after }))
+
+    expect(after.rows).toBe(2)
+    expect(after.bubbleWidth).toBeGreaterThanOrEqual(before.width * 1.9)
+    expect(after.width).toBeGreaterThanOrEqual(before.inputWidth * 1.8)
+    expect(after.height).toBeLessThanOrEqual(after.lineHeight * 2 + after.padding + 8)
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+  })
+
   it('重启后：供应商/Key/会话/消息全部持久化', async () => {
     await setupProviderAndKey(ctx.win, ctx.mock.url, 'sk-good')
     await startChat(ctx.win, '持久化问题')
