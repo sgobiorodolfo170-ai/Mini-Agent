@@ -2169,7 +2169,8 @@ async function doAgentRun({
       throw new Error(`授权拒绝：${decision.detail || decision.reason}`)
     }
 
-    const step = callCount + 1
+    // 先同步占号：只读工具并发执行时，步号不能靠 await 之后再写回。
+    const step = ++callCount
     const ledgerId = repos.startToolCall(db, {
       runId,
       step,
@@ -2206,7 +2207,6 @@ async function doAgentRun({
       resultText = '工具执行失败: ' + error
       resultForLoop = resultText
     }
-    callCount = step
     repos.finishToolCall(db, ledgerId, {
       result: resultText,
       error,

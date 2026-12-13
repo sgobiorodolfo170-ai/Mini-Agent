@@ -262,6 +262,84 @@ describe('runAgentLoop', () => {
     expect(toolMessage.content.endsWith('TAIL')).toBe(true)
   })
 
+  it('runs consecutive readonly-safe tools in parallel and keeps result order', async () => {
+    let active = 0
+    let maxActive = 0
+    const make = (name, output) => ({
+      name,
+      risk: 'readonly',
+      handler: async () => {
+        active += 1
+        maxActive = Math.max(maxActive, active)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        active -= 1
+        return output
+      }
+    })
+    const parallelMap = {
+      read_file: make('read_file', 'A'),
+      list_dir: make('list_dir', 'B')
+    }
+    let calls = 0
+    const result = await runAgentLoop({
+      messages: [],
+      toolMap: parallelMap,
+      modelCall: async () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            content: '',
+            toolCalls: [toolCall('c1', 'read_file', {}), toolCall('c2', 'list_dir', {})]
+          }
+        }
+        return { content: '完成', toolCalls: [] }
+      },
+      decide: async () => ({ allowed: true, confirmedBy: 'auto' }),
+      execute: async (tool) => tool.handler()
+    })
+    expect(maxActive).toBe(2)
+    const toolMessages = result.messages.filter((m) => m.role === 'tool')
+    expect(toolMessages.map((m) => m.tool_call_id)).toEqual(['c1', 'c2'])
+    expect(toolMessages.map((m) => m.content)).toEqual(['A', 'B'])
+  })
+
+  it('keeps readonly tools with shared runtime state sequential', async () => {
+    let active = 0
+    let maxActive = 0
+    const sharedTool = {
+      name: 'browser_snapshot',
+      risk: 'readonly',
+      handler: async () => {
+        active += 1
+        maxActive = Math.max(maxActive, active)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        active -= 1
+        return 'snap'
+      }
+    }
+    let calls = 0
+    await runAgentLoop({
+      messages: [],
+      toolMap: { browser_snapshot: sharedTool },
+      modelCall: async () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            content: '',
+            toolCalls: [
+              toolCall('c1', 'browser_snapshot', {}),
+              toolCall('c2', 'browser_snapshot', {})
+            ]
+          }
+        }
+        return { content: '完成', toolCalls: [] }
+      },
+      decide: async () => ({ allowed: true, confirmedBy: 'auto' }),
+      execute: async (tool) => tool.handler()
+    })
+    expect(maxActive).toBe(1)
+  })
+
   it('drops tool images when the model is not marked as vision capable', async () => {
     let calls = 0
     const result = await runAgentLoop({

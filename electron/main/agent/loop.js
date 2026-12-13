@@ -2,12 +2,20 @@
 // Dependencies are injected so this stays unit-testable.
 const { truncateText } = require('./truncate')
 
+// 只读且无共享状态的工具：同一批调用可以并发执行，缩短长任务延迟。
+// 浏览器/电脑/会话类只读工具依赖共享运行时，不在此列。
+const PARALLEL_SAFE_TOOLS = new Set(['list_dir', 'read_file', 'search_files', 'grep_files'])
+
 function safeParseJson(s) {
   try {
     return JSON.parse(s)
   } catch {
     return null
   }
+}
+
+function isParallelSafe(tool) {
+  return !!tool && tool.risk === 'readonly' && PARALLEL_SAFE_TOOLS.has(tool.name)
 }
 
 async function runAgentLoop({
@@ -44,6 +52,34 @@ async function runAgentLoop({
       Array.isArray(value.content) &&
       value.content.some(isImagePart)
     )
+
+  const pushToolMessage = ({ tc, name, ok, resultText }) => {
+    if (typeof resultText !== 'string') resultText = String(resultText == null ? '' : resultText)
+    resultText = truncateText(resultText, { maxChars: maxToolOutputChars })
+    if (onEvent) onEvent('tool-done', { name, ok, result: resultText })
+    heartbeat('tool_done', { tool: name, ok })
+    msgs.push({ role: 'tool', tool_call_id: tc.id || name, content: resultText })
+  }
+  const checkpoint = (pendingToolCalls) => {
+    if (!onCheckpoint) return undefined
+    return onCheckpoint({
+      phase: 'tool_done',
+      step: steps,
+      messages: [...msgs],
+      pendingToolCalls,
+      stepsUsed: steps
+    })
+  }
+  const readResult = (value) => {
+    if (isMultimodalResult(value)) {
+      const textParts = value.content
+        .filter((part) => part && part.type === 'text' && part.text)
+        .map((part) => String(part.text))
+      const imageParts = value.content.filter(isImagePart)
+      return { text: textParts.join('\n') || '(工具返回了图片)', images: imageParts }
+    }
+    return { text: typeof value === 'string' ? value : JSON.stringify(value), images: [] }
+  }
 
   loop: while (steps < maxSteps) {
     if (isStopped && isStopped()) {
@@ -132,14 +168,92 @@ async function runAgentLoop({
 
     const pendingImages = []
     for (let i = 0; i < toolCalls.length; i++) {
-      const tc = toolCalls[i]
       if (isStopped?.()) {
         status = 'stopped'
         break loop
       }
+      const tc = toolCalls[i]
       const name = tc.function && tc.function.name
       const args = safeParseJson((tc.function && tc.function.arguments) || '{}') || {}
       const tool = toolMap[name]
+
+      // 成批只读安全工具：判定仍逐个进行（不会弹确认），执行并发，结果按原顺序落消息。
+      let runEnd = i
+      if (isParallelSafe(tool)) {
+        while (runEnd < toolCalls.length) {
+          const next = toolCalls[runEnd]
+          const nextTool = toolMap[next.function && next.function.name]
+          if (!isParallelSafe(nextTool)) break
+          runEnd++
+        }
+      }
+      if (runEnd - i > 1) {
+        const prepared = []
+        for (let k = i; k < runEnd; k++) {
+          const item = toolCalls[k]
+          const itemName = item.function && item.function.name
+          const itemArgs = safeParseJson((item.function && item.function.arguments) || '{}') || {}
+          const itemTool = toolMap[itemName]
+          const riskLevel = itemTool ? itemTool.risk : 'readonly'
+          heartbeat('tool_decide', { tool: itemName })
+          const decision = decide
+            ? await decide({ name: itemName, args: itemArgs, riskLevel, exists: !!itemTool })
+            : null
+          const allowed = decide ? !!decision.allowed : true
+          if (onEvent)
+            onEvent('tool-start', {
+              name: itemName,
+              args: redactArgs(itemName, itemArgs),
+              riskLevel,
+              allowed
+            })
+          prepared.push({ item, itemName, itemArgs, tool: itemTool, allowed, decision })
+        }
+        const outputs = await Promise.all(
+          prepared.map(async ({ item, itemName, itemArgs, tool: itemTool, allowed, decision }) => {
+            if (!allowed) {
+              return {
+                ok: false,
+                text: (decision && decision.denyMessage) || '用户拒绝执行该操作',
+                images: []
+              }
+            }
+            heartbeat('tool_execute', { tool: itemName })
+            try {
+              const result = readResult(await execute(itemTool, itemArgs, item.id))
+              return { ok: true, ...result }
+            } catch (e) {
+              return {
+                ok: false,
+                text: `工具执行失败: ${String((e && e.message) || e)}`,
+                images: []
+              }
+            }
+          })
+        )
+        for (let k = 0; k < prepared.length; k++) {
+          const { item, itemName } = prepared[k]
+          const output = outputs[k]
+          let text = output.text
+          if (output.images.length) {
+            if (supportsVision) pendingImages.push(...output.images)
+            else text += '\n（当前模型未启用视觉，图片已省略）'
+          }
+          pushToolMessage({ tc: item, name: itemName, ok: output.ok, resultText: text })
+        }
+        await checkpoint(toolCalls.slice(runEnd))
+        i = runEnd - 1
+        if (isTransferred?.()) {
+          status = 'transferred'
+          break loop
+        }
+        if (isStopped?.()) {
+          status = 'stopped'
+          break loop
+        }
+        continue
+      }
+
       const riskLevel = tool ? tool.risk : 'readonly'
       heartbeat('tool_decide', { tool: name })
       let allowed = true
@@ -152,6 +266,7 @@ async function runAgentLoop({
 
       let resultText
       let ok = true
+      let images = []
       if (!tool) {
         ok = false
         resultText = `未知工具: ${name}`
@@ -161,37 +276,20 @@ async function runAgentLoop({
       } else {
         heartbeat('tool_execute', { tool: name })
         try {
-          const r = await execute(tool, args, tc.id)
-          if (isMultimodalResult(r)) {
-            const textParts = r.content
-              .filter((part) => part && part.type === 'text' && part.text)
-              .map((part) => String(part.text))
-            const imageParts = r.content.filter(isImagePart)
-            resultText = textParts.join('\n') || '(工具返回了图片)'
-            if (supportsVision) pendingImages.push(...imageParts)
-            else resultText += '\n（当前模型未启用视觉，图片已省略）'
-          } else {
-            resultText = typeof r === 'string' ? r : JSON.stringify(r)
-          }
+          const result = readResult(await execute(tool, args, tc.id))
+          resultText = result.text
+          images = result.images
         } catch (e) {
           ok = false
           resultText = `工具执行失败: ${String((e && e.message) || e)}`
         }
       }
-      if (typeof resultText !== 'string') resultText = String(resultText == null ? '' : resultText)
-      resultText = truncateText(resultText, { maxChars: maxToolOutputChars })
-      if (onEvent) onEvent('tool-done', { name, ok, result: resultText })
-      heartbeat('tool_done', { tool: name, ok })
-      msgs.push({ role: 'tool', tool_call_id: tc.id || name, content: resultText })
-      if (onCheckpoint) {
-        await onCheckpoint({
-          phase: 'tool_done',
-          step: steps,
-          messages: [...msgs],
-          pendingToolCalls: toolCalls.slice(i + 1),
-          stepsUsed: steps
-        })
+      if (images.length) {
+        if (supportsVision) pendingImages.push(...images)
+        else resultText += '\n（当前模型未启用视觉，图片已省略）'
       }
+      pushToolMessage({ tc, name, ok, resultText })
+      await checkpoint(toolCalls.slice(i + 1))
       if (isTransferred?.()) {
         status = 'transferred'
         break loop
@@ -226,4 +324,4 @@ async function runAgentLoop({
   return { status, messages: msgs, steps, reason: terminalReason }
 }
 
-module.exports = { runAgentLoop, safeParseJson }
+module.exports = { runAgentLoop, safeParseJson, PARALLEL_SAFE_TOOLS }
