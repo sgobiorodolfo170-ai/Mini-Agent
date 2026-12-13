@@ -44,7 +44,7 @@ const { broadcast } = require('../notify')
 const { defineTools } = require('./tools')
 const { escalateRisk, redactToolArgs, isNetworkOnlyCommand, classifyCommand } = require('./guard')
 const { parsePowerShell } = require('./command-parser')
-const { loadPolicy, evaluateParsed } = require('./command-policy')
+const { loadPolicy } = require('./command-policy')
 const sandboxExecutor = require('./sandbox/executor')
 const { reviewCommand } = require('./auto-review')
 const { runAgentLoop } = require('./loop')
@@ -55,7 +55,14 @@ const {
   renderDroppedTranscript,
   withContextSummary
 } = require('./context')
-const { buildSystemMessage, systemBudgetFor } = require('./prompt')
+const { computeContextBudgets, buildRunSystemMessage, buildRunMessages } = require('./run-context')
+const { evaluateCommandGate } = require('./tool-gate')
+const {
+  resolveRunStatus,
+  applyVerification,
+  applySeal,
+  terminalReason
+} = require('./run-finalizer')
 const { loadProjectInstructions } = require('./project-instructions')
 const { readMemoryFile } = require('./memory')
 const { parseMcpServersDetailed } = require('./mcp-client')
@@ -1725,32 +1732,24 @@ async function doAgentRun({
     // 项目指令只是增强，读取失败不阻断任务。
     projectInstructions = ''
   }
-  const systemMessage = {
-    role: 'system',
-    content: buildSystemMessage({
-      workingDir: ctx.workingDir,
-      worktree: !!worktreePath,
-      childAgent: !!state.parentRunId,
-      systemPrompt: spec.systemPrompt || '',
-      permission: state.permission,
-      cluster: state.cluster,
-      knowledgeNote,
-      projectInstructions,
-      memoryText,
-      // 系统提示只占上下文预算的一半，AGENTS.md/记忆/知识库按剩余额度截断，
-      // 避免“身份提示 + 项目指令”把正文预算挤成负数。
-      maxChars: systemBudgetFor(contextChars)
-    })
-  }
-  const baseMessages = [
+  const systemMessage = buildRunSystemMessage({
+    contextChars,
+    workingDir: ctx.workingDir,
+    worktree: !!worktreePath,
+    childAgent: !!state.parentRunId,
+    systemPrompt: spec.systemPrompt || '',
+    permission: state.permission,
+    cluster: state.cluster,
+    knowledgeNote,
+    projectInstructions,
+    memoryText
+  })
+  const { messages } = buildRunMessages({
     systemMessage,
-    ...(Array.isArray(spec.context) ? spec.context : []),
-    { role: 'user', content: goal }
-  ]
-  const messages =
-    checkpoint && Array.isArray(checkpoint.messages) && checkpoint.messages.length
-      ? [systemMessage, ...checkpoint.messages.slice(1)]
-      : baseMessages
+    context: spec.context,
+    goal,
+    checkpoint
+  })
   const startedAt = Date.now()
   let lastDecision = { allowed: true, confirmedBy: 'auto' }
   let callCount = 0
@@ -1825,10 +1824,7 @@ async function doAgentRun({
   // 摘要失败不阻断主流程，退回纯裁剪；摘要不写入检查点，恢复后按需重算。
   const MAX_COMPACTIONS = 4
   // 70% 预压缩、90% 硬裁剪；contextChars 已按模型 contextWindow 与用户 maxChars 取较小值。
-  const softBudget = Math.max(2000, Math.floor(contextChars * 0.7))
-  const hardBudget = Math.max(2000, Math.floor(contextChars * 0.9))
-  // 单条工具结果最多占硬预算的 40%：一次大文件读取不能把整个上下文挤爆。
-  const toolOutputChars = Math.min(20000, Math.max(2000, Math.floor(hardBudget * 0.4)))
+  const { softBudget, hardBudget, toolOutputChars } = computeContextBudgets(contextChars)
   let contextSummary = ''
   let contextSummaryCovered = 0
   let lastCompactionKey = ''
@@ -1970,13 +1966,26 @@ async function doAgentRun({
       }
       return decision
     }
+    ctx.commandRoute = 'offline'
     if (name === 'run_command') {
       const parsed = await parsePowerShell(String((args && args.command) || ''))
-      policyEval = evaluateParsed(parsed, commandPolicy)
-      if (policyEval.decision === 'forbidden') {
-        const message = policyEval.justification
-          ? `命令策略禁止：${policyEval.justification}`
-          : '命令策略禁止执行该命令'
+      const gate = evaluateCommandGate({
+        name,
+        riskLevel: risk,
+        commandPolicy,
+        parsed,
+        sandboxEnabled: ctx.commandSandbox === 'on',
+        sandboxUsable: sandboxExecutor.isUsable(),
+        netEnabled: ctx.commandSandboxNet === 'on',
+        netUsable: sandboxExecutor.isUsable('net'),
+        networkOnly: isNetworkOnlyCommand((args && args.command) || '', ctx.authorizedDirs)
+      })
+      risk = gate.risk
+      policyEval = gate.policyEval
+      policyForcedPrompt = gate.policyForcedPrompt
+      ctx.commandRoute = gate.commandRoute
+      if (gate.forbiddenMessage) {
+        const message = gate.forbiddenMessage
         repos.logToolCall(db, {
           runId,
           step: ++callCount,
@@ -1996,39 +2005,6 @@ async function doAgentRun({
           confirmedBy: `policy:${policyEval.ruleId || 'forbidden'}`,
           denyMessage: message
         })
-      }
-      if (policyEval.encoded) risk = 'destructive'
-      else if (policyEval.decision === 'prompt') {
-        risk = 'destructive'
-        policyForcedPrompt = true
-      } else if (policyEval.decision === 'allow' && risk !== 'destructive') {
-        // allow 只在已有可执行档位内免确认；destructive 仍保持逐次确认。
-        risk = 'routine'
-      }
-    }
-    // 阶段 1/2 fail closed：命令沙箱已启用但不可用（未安装/组件缺失/账号被删）时，
-    // run_command 一律升到 destructive（逐次确认）——绝不在「期望沙箱」的状态下
-    // 静默以当前用户权限自动放行（引入方案 §3.5）。
-    if (
-      ctx.commandSandbox === 'on' &&
-      name === 'run_command' &&
-      risk !== 'destructive' &&
-      !sandboxExecutor.isUsable()
-    ) {
-      risk = 'destructive'
-    }
-    // 阶段 3 联网档（D3）：联网预判命中且非破坏性的命令路由到联网沙箱账号（端口级
-    // 放行 80/443/DNS）——联网账号可用时降回 side_effect（confirm/autonomous 不再弹卡）；
-    // 不可用时保持 destructive 逐次确认，批准后执行层 fail closed（引入方案 §3.3/§十）。
-    ctx.commandRoute = 'offline'
-    if (
-      ctx.commandSandboxNet === 'on' &&
-      name === 'run_command' &&
-      isNetworkOnlyCommand((args && args.command) || '', ctx.authorizedDirs)
-    ) {
-      ctx.commandRoute = 'net'
-      if (sandboxExecutor.isUsable('net') && risk === 'destructive' && !policyForcedPrompt) {
-        risk = 'side_effect'
       }
     }
     // E4 auto_review：策略无法判定、已被升为逐次确认的命令，可在沙箱内先做一次模型预审。
@@ -2345,10 +2321,13 @@ async function doAgentRun({
 
   // 空输出不得算作成功（方案四 §5.5）：done 但无有效内容 → 判为 error。
   // '(无输出)' 只是展示占位，不是交付物。
-  const hasDeliverable = String(finalContent || '').trim().length > 0
-  let finalStatus = status
-  if (status === 'done' && !hasDeliverable) {
-    finalStatus = 'error'
+  const outcome = resolveRunStatus({
+    status,
+    finalContent,
+    transferred: !!state.transferred,
+    stopped: !!state.stopped
+  })
+  if (outcome.emptyResult) {
     getHub().emit('run.empty_result', {
       runId,
       traceId: state.traceId,
@@ -2357,7 +2336,7 @@ async function doAgentRun({
     })
   }
 
-  status = state.transferred ? 'transferred' : state.stopped ? 'stopped' : finalStatus
+  status = outcome.status
   if (!state.transferred) cancelChildren(db, runId)
   const currentRun = repos.getRun(db, runId)
   let artifactSealFailed = false
@@ -2371,19 +2350,18 @@ async function doAgentRun({
     })
     workspaceInfo = { ...workspaceInfo, verification }
     repos.setRunWorkspace(db, runId, workspaceInfo)
-    if (verification.status !== 'passed') {
-      status = 'error'
-      verificationFailed = true
-      finalContent = `${finalContent}\n\n> ⚠ 工作区验收失败：${verification.reason}`
-    }
+    const applied = applyVerification({ status, finalContent, verification })
+    status = applied.status
+    verificationFailed = applied.failed
+    finalContent = applied.finalContent
   }
   if (status === 'done' && currentRun.graphId && workspaceInfo?.mode === 'worktree') {
     const sealed = await workspace.sealArtifact({ workspace: workspaceInfo })
-    if (sealed.status !== 'sealed') {
-      status = 'error'
-      artifactSealFailed = true
-      finalContent = `${finalContent}\n\n> ⚠ 工作区成果封存失败：${sealed.reason}`
-    } else {
+    const applied = applySeal({ status, finalContent, sealed })
+    status = applied.status
+    artifactSealFailed = applied.failed
+    finalContent = applied.finalContent
+    if (!artifactSealFailed) {
       workspaceInfo = { ...workspaceInfo, artifact: sealed }
       repos.setRunWorkspace(db, runId, workspaceInfo)
       broadcast('agent:event', {
@@ -2398,11 +2376,12 @@ async function doAgentRun({
   }
   finishRun(db, currentRun, {
     status,
-    reason: verificationFailed
-      ? 'workspace_verification_failed'
-      : artifactSealFailed
-        ? 'artifact_seal_failed'
-        : failureReason || state.stopReason,
+    reason: terminalReason({
+      verificationFailed,
+      artifactSealFailed,
+      failureReason,
+      stopReason: state.stopReason
+    }),
     content: finalContent,
     stepsUsed,
     acceptanceStatus: acceptancePolicy && status === 'done' ? 'pending' : null,
