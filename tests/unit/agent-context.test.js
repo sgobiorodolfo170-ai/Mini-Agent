@@ -199,4 +199,33 @@ describe('planAgentContext / compactAgentMessages', () => {
       }
     }
   })
+
+  it('keeps a realistic run request (large system + 20KB tool result) within the hard budget', () => {
+    const system = { role: 'system', content: 'S'.repeat(6000) }
+    const goal = { role: 'user', content: '修复构建失败' }
+    const old = Array.from({ length: 20 }, (_, index) => ({
+      role: index % 2 ? 'assistant' : 'user',
+      content: 'O'.repeat(2000)
+    }))
+    const messages = [system, goal, ...old, ...toolPair('newest', 20000)]
+    const budget = 10800
+    const out = trimAgentMessages(messages, budget)
+
+    expect(out[0]).toBe(system)
+    expect(out.some((m) => m.content === '修复构建失败')).toBe(true)
+    expect(out.some((m) => m.tool_call_id === 'newest')).toBe(true)
+    expect(out.reduce((chars, m) => chars + messageChars(m), 0)).toBeLessThanOrEqual(budget)
+    // 每个 tool 消息都必须有配对的 assistant.tool_calls，不能出现孤立 tool。
+    for (let index = 0; index < out.length; index++) {
+      if (out[index].role !== 'tool') continue
+      const callId = out[index].tool_call_id
+      const paired = out
+        .slice(0, index)
+        .some((m) => (m.tool_calls || []).some((call) => call.id === callId))
+      expect(paired).toBe(true)
+    }
+
+    const summarized = withContextSummary(messages, budget, '摘要'.repeat(500), 0)
+    expect(summarized.reduce((chars, m) => chars + messageChars(m), 0)).toBeLessThanOrEqual(budget)
+  })
 })
