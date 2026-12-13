@@ -55,7 +55,12 @@ const {
   renderDroppedTranscript,
   withContextSummary
 } = require('./context')
-const { computeContextBudgets, buildRunSystemMessage, buildRunMessages } = require('./run-context')
+const {
+  computeContextBudgets,
+  buildRunSystemMessage,
+  buildRunMessages,
+  createUsageCalibration
+} = require('./run-context')
 const { evaluateCommandGate } = require('./tool-gate')
 const {
   resolveRunStatus,
@@ -1759,6 +1764,8 @@ async function doAgentRun({
   let stepsUsed = 0
   let status = 'done'
   let failureReason = null
+  // 仅观测：累计 usage 与字符估算，Run 结束后写一条校准日志。
+  const usageCalibration = createUsageCalibration()
 
   // 旧流隔离：Run 仍是本进程内当前活动的那一个，且未被停止。
   // 被 stopRun / 移交 / 替换后，任何迟到回调都不得写入或广播。
@@ -1947,6 +1954,7 @@ async function doAgentRun({
         }
       }
     )
+    usageCalibration.add(requestMessages, r && r.usage)
     return r
   }
   const decide = async ({ name, args, riskLevel }) => {
@@ -2316,6 +2324,19 @@ async function doAgentRun({
       finalContent =
         (finalContent ? finalContent + '\n\n' : '') +
         `> ⚠ Agent 出错：${String((e && e.message) || e)}`
+    }
+  }
+
+  const calibration = usageCalibration.summary()
+  if (calibration) {
+    try {
+      runtimeLog.getRuntimeLog().log('info', 'agent.context', '上下文用量校准', {
+        runId,
+        contextChars,
+        ...calibration
+      })
+    } catch {
+      // 校准只是观测，日志不可用不影响任务。
     }
   }
 

@@ -2,6 +2,7 @@
 // 从 doAgentRun 拆出，保持纯函数，便于单测与审阅。
 
 const { buildSystemMessage, systemBudgetFor } = require('./prompt')
+const { messageChars } = require('./context')
 
 // contextChars 已由调用方按模型 contextWindow 与用户 maxChars 取较小值。
 function computeContextBudgets(contextChars) {
@@ -57,8 +58,38 @@ function buildRunMessages({ systemMessage, context, goal, checkpoint }) {
   return { baseMessages, messages }
 }
 
+// 用供应商返回的 usage 校准“字符 → token”比例：只做观测，不改变本 Run 的预算。
+// 样本写入运行日志，供后续为具体模型配置 charsPerToken。
+function createUsageCalibration() {
+  let chars = 0
+  let tokens = 0
+  let samples = 0
+  return {
+    add(messages, usage) {
+      const promptTokens = Number(usage && usage.prompt_tokens)
+      if (!Number.isFinite(promptTokens) || promptTokens <= 0) return
+      chars += (Array.isArray(messages) ? messages : []).reduce(
+        (total, message) => total + messageChars(message),
+        0
+      )
+      tokens += promptTokens
+      samples += 1
+    },
+    summary() {
+      if (!samples || !tokens) return null
+      return {
+        samples,
+        chars,
+        tokens,
+        charsPerToken: Number((chars / tokens).toFixed(2))
+      }
+    }
+  }
+}
+
 module.exports = {
   computeContextBudgets,
   buildRunSystemMessage,
-  buildRunMessages
+  buildRunMessages,
+  createUsageCalibration
 }

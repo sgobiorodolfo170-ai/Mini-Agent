@@ -21,6 +21,8 @@ function normalizeModelInfo(model) {
     maxTokens: positiveNumber(source.maxTokens),
     maxChars: positiveNumber(source.maxChars),
     contextWindow: positiveNumber(source.contextWindow),
+    // 可选的字符/token 比例：默认保守 2；接入方可用 usage 校准后按模型覆盖。
+    charsPerToken: positiveNumber(source.charsPerToken) || CHARS_PER_TOKEN,
     vision: source.vision === true,
     tools: source.tools !== false,
     reasoning: source.reasoning === true
@@ -30,7 +32,9 @@ function normalizeModelInfo(model) {
 function contextCharsForModel(model, explicitMaxChars = null) {
   const info = normalizeModelInfo(model)
   const maxChars = positiveNumber(explicitMaxChars) || info.maxChars
-  const windowChars = info.contextWindow ? Math.floor(info.contextWindow * CHARS_PER_TOKEN) : null
+  const windowChars = info.contextWindow
+    ? Math.floor(info.contextWindow * info.charsPerToken)
+    : null
   if (maxChars && windowChars) return Math.max(MIN_CONTEXT_CHARS, Math.min(maxChars, windowChars))
   if (maxChars) return Math.max(MIN_CONTEXT_CHARS, maxChars)
   if (windowChars) return Math.max(MIN_CONTEXT_CHARS, windowChars)

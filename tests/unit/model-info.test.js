@@ -17,6 +17,7 @@ describe('model-info', () => {
       maxTokens: null,
       maxChars: null,
       contextWindow: null,
+      charsPerToken: CHARS_PER_TOKEN,
       vision: false,
       tools: true,
       reasoning: false
@@ -43,6 +44,11 @@ describe('model-info', () => {
   it('converts contextWindow to conservative character budget', () => {
     expect(contextCharsForModel({ contextWindow: 128000 })).toBe(128000 * CHARS_PER_TOKEN)
     expect(contextCharsForModel({ contextWindow: 1000 })).toBe(2000)
+  })
+
+  it('honors an explicit charsPerToken override', () => {
+    expect(contextCharsForModel({ contextWindow: 1000, charsPerToken: 4 })).toBe(4000)
+    expect(contextCharsForModel({ contextWindow: 1000, charsPerToken: 0 })).toBe(2000)
   })
 
   it('takes the smaller of maxChars and contextWindow', () => {

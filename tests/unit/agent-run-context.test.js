@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   buildRunMessages,
   buildRunSystemMessage,
-  computeContextBudgets
+  computeContextBudgets,
+  createUsageCalibration
 } from '../../electron/main/agent/run-context'
 
 describe('computeContextBudgets', () => {
@@ -69,5 +70,26 @@ describe('buildRunMessages', () => {
     })
     expect(messages[0]).toBe(fresh)
     expect(messages[1]).toEqual({ role: 'user', content: '目标' })
+  })
+})
+
+describe('createUsageCalibration', () => {
+  it('aggregates prompt tokens and message chars', () => {
+    const calibration = createUsageCalibration()
+    calibration.add([{ role: 'user', content: 'abcd' }], { prompt_tokens: 2 })
+    calibration.add([{ role: 'user', content: 'abcdefgh' }], { prompt_tokens: 4 })
+    expect(calibration.summary()).toEqual({
+      samples: 2,
+      chars: 12,
+      tokens: 6,
+      charsPerToken: 2
+    })
+  })
+
+  it('ignores calls without usage', () => {
+    const calibration = createUsageCalibration()
+    calibration.add([{ role: 'user', content: 'x' }], null)
+    calibration.add([{ role: 'user', content: 'x' }], { prompt_tokens: 0 })
+    expect(calibration.summary()).toBeNull()
   })
 })
