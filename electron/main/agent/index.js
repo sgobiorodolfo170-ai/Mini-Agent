@@ -1827,6 +1827,8 @@ async function doAgentRun({
   // 70% 预压缩、90% 硬裁剪；contextChars 已按模型 contextWindow 与用户 maxChars 取较小值。
   const softBudget = Math.max(2000, Math.floor(contextChars * 0.7))
   const hardBudget = Math.max(2000, Math.floor(contextChars * 0.9))
+  // 单条工具结果最多占硬预算的 40%：一次大文件读取不能把整个上下文挤爆。
+  const toolOutputChars = Math.min(20000, Math.max(2000, Math.floor(hardBudget * 0.4)))
   let contextSummary = ''
   let contextSummaryCovered = 0
   let lastCompactionKey = ''
@@ -2300,6 +2302,7 @@ async function doAgentRun({
       initialSteps: checkpoint ? Number(checkpoint.stepsUsed) || 0 : 0,
       toolMap,
       supportsVision,
+      maxToolOutputChars: toolOutputChars,
       isStopped: () => state.stopped,
       isTransferred: () => !!state.transferred,
       modelCall: (msgs) => withKeyRetry(db, provider, (apiKey) => modelCallWith(apiKey)(msgs)),

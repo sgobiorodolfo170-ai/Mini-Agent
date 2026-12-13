@@ -24,7 +24,8 @@ async function runAgentLoop({
   onHeartbeat,
   isStopped,
   isTransferred,
-  supportsVision = false
+  supportsVision = false,
+  maxToolOutputChars = 20000
 }) {
   const msgs = [...messages]
   let steps = initialSteps
@@ -178,7 +179,7 @@ async function runAgentLoop({
         }
       }
       if (typeof resultText !== 'string') resultText = String(resultText == null ? '' : resultText)
-      resultText = truncateText(resultText, { maxChars: 20000 })
+      resultText = truncateText(resultText, { maxChars: maxToolOutputChars })
       if (onEvent) onEvent('tool-done', { name, ok, result: resultText })
       heartbeat('tool_done', { tool: name, ok })
       msgs.push({ role: 'tool', tool_call_id: tc.id || name, content: resultText })
