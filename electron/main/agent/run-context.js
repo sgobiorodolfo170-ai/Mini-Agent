@@ -3,6 +3,7 @@
 
 const { buildSystemMessage, systemBudgetFor } = require('./prompt')
 const { messageChars } = require('./context')
+const { CHARS_PER_TOKEN } = require('../gateway/model-info')
 
 // contextChars 已由调用方按模型 contextWindow 与用户 maxChars 取较小值。
 function computeContextBudgets(contextChars) {
@@ -87,9 +88,45 @@ function createUsageCalibration() {
   }
 }
 
+// 压缩事件的可观测指标：压缩前后字符/估算 token。只做统计，不参与裁剪决策。
+function compactionMetrics({
+  runId,
+  conversationId,
+  messages,
+  plan,
+  summary = '',
+  charsPerToken = CHARS_PER_TOKEN,
+  contextChars = 0,
+  compactionCount = 0
+} = {}) {
+  const ratio = Number(charsPerToken) > 0 ? Number(charsPerToken) : CHARS_PER_TOKEN
+  const messagesChars = (Array.isArray(messages) ? messages : []).reduce(
+    (total, message) => total + messageChars(message),
+    0
+  )
+  const summaryChars = String(summary || '').length
+  const keptChars = (plan && plan.used) || 0
+  return {
+    runId,
+    conversationId,
+    droppedUnits: plan && Array.isArray(plan.droppedUnits) ? plan.droppedUnits.length : 0,
+    droppedChars: (plan && plan.droppedChars) || 0,
+    messagesChars,
+    keptChars,
+    budget: (plan && plan.budget) || 0,
+    charsPerToken: ratio,
+    estimatedTokensBefore: Math.ceil(messagesChars / ratio),
+    estimatedTokensAfter: Math.ceil((keptChars + summaryChars) / ratio),
+    summaryChars,
+    contextChars,
+    compactionCount
+  }
+}
+
 module.exports = {
   computeContextBudgets,
   buildRunSystemMessage,
   buildRunMessages,
-  createUsageCalibration
+  createUsageCalibration,
+  compactionMetrics
 }

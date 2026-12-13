@@ -38,7 +38,7 @@ const {
   retrieveKbBlocks,
   isVisionModel
 } = require('../gateway/index')
-const { contextCharsForModel, supportsTools } = require('../gateway/model-info')
+const { contextCharsForModel, supportsTools, CHARS_PER_TOKEN } = require('../gateway/model-info')
 const { decryptSecret } = require('../../store/keys')
 const { broadcast } = require('../notify')
 const { defineTools } = require('./tools')
@@ -59,7 +59,8 @@ const {
   computeContextBudgets,
   buildRunSystemMessage,
   buildRunMessages,
-  createUsageCalibration
+  createUsageCalibration,
+  compactionMetrics
 } = require('./run-context')
 const { evaluateCommandGate } = require('./tool-gate')
 const {
@@ -1442,6 +1443,8 @@ async function doAgentRun({
   }
   const modelInfo = modelParams(provider, model)
   const contextChars = contextCharsForModel(modelInfo, params.maxChars)
+  // 压缩指标用：与上下文预算相同的字符→token 近似（模型可覆盖）。
+  const charsPerToken = Number(modelInfo && modelInfo.charsPerToken) || CHARS_PER_TOKEN
   if (!supportsTools(modelInfo)) {
     throw new Error(
       '当前模型未标记支持工具调用，无法执行智能任务；请在模型参数中勾选“支持工具调用”'
@@ -1880,14 +1883,16 @@ async function doAgentRun({
             contextSummary = summary
             contextSummaryCovered = plan.droppedUnits.length
             compactionCount += 1
-            const payload = {
+            const payload = compactionMetrics({
               runId,
               conversationId,
-              droppedUnits: plan.droppedUnits.length,
-              summaryChars: summary.length,
+              messages: msgs,
+              plan,
+              summary,
+              charsPerToken,
               contextChars,
               compactionCount
-            }
+            })
             broadcast('agent:event', { type: 'compaction', ...payload })
             getHub().emit('run.compaction', payload)
             broadcast('chat:event', {

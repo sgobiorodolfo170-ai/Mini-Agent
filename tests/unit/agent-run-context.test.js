@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildRunMessages,
   buildRunSystemMessage,
+  compactionMetrics,
   computeContextBudgets,
   createUsageCalibration
 } from '../../electron/main/agent/run-context'
@@ -91,5 +92,53 @@ describe('createUsageCalibration', () => {
     calibration.add([{ role: 'user', content: 'x' }], null)
     calibration.add([{ role: 'user', content: 'x' }], { prompt_tokens: 0 })
     expect(calibration.summary()).toBeNull()
+  })
+})
+
+describe('compactionMetrics', () => {
+  it('reports before/after character and token estimates', () => {
+    const messages = [
+      { role: 'system', content: 'S' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'c', type: 'function', function: { name: 'read_file', arguments: '{}' } }
+        ]
+      },
+      { role: 'tool', tool_call_id: 'c', content: 'x'.repeat(100) }
+    ]
+    const plan = {
+      used: 50,
+      droppedUnits: [messages.slice(1)],
+      droppedChars: 120,
+      budget: 1000,
+      kept: messages
+    }
+    const metrics = compactionMetrics({
+      runId: 'r1',
+      conversationId: 'c1',
+      messages,
+      plan,
+      summary: 'sum',
+      charsPerToken: 2,
+      contextChars: 1000,
+      compactionCount: 1
+    })
+    expect(metrics).toMatchObject({
+      runId: 'r1',
+      conversationId: 'c1',
+      droppedUnits: 1,
+      droppedChars: 120,
+      keptChars: 50,
+      budget: 1000,
+      charsPerToken: 2,
+      summaryChars: 3,
+      estimatedTokensAfter: Math.ceil(53 / 2),
+      contextChars: 1000,
+      compactionCount: 1
+    })
+    expect(metrics.messagesChars).toBeGreaterThan(100)
+    expect(metrics.estimatedTokensBefore).toBe(Math.ceil(metrics.messagesChars / 2))
   })
 })
