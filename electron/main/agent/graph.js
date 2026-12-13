@@ -4,10 +4,12 @@
 const { createHash } = require('node:crypto')
 const repos = require('../../store/repos')
 const { recordRunState } = require('../../store/run-storage')
+const { LIMITS } = require('./cluster-policy')
 
-const MAX_NODES = 12
-const MAX_DEPTH = 3
-const MAX_CONCURRENCY = 4
+// 限额只在 cluster-policy.LIMITS 定义一次，避免图与调度器各自维护副本后漂移。
+const MAX_NODES = LIMITS.graphNodes
+const MAX_DEPTH = LIMITS.graphDepth
+const MAX_CONCURRENCY = LIMITS.graphConcurrency
 
 function normalizeKey(value) {
   const key = String(value == null ? '' : value).trim()

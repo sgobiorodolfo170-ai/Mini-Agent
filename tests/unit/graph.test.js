@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import dbm from '../../electron/store/db'
 import repos from '../../electron/store/repos'
 import graph from '../../electron/main/agent/graph'
+import { LIMITS } from '../../electron/main/agent/cluster-policy'
 import { transaction } from '../../electron/main/remote/protocol'
 
 let db
@@ -46,9 +47,9 @@ describe('任务依赖图', () => {
   })
 
   it('限制节点数与深度', () => {
-    expect(graph.MAX_NODES).toBe(12)
-    expect(graph.MAX_DEPTH).toBe(3)
-    expect(graph.MAX_CONCURRENCY).toBe(4)
+    expect(graph.MAX_NODES).toBe(LIMITS.graphNodes)
+    expect(graph.MAX_DEPTH).toBe(LIMITS.graphDepth)
+    expect(graph.MAX_CONCURRENCY).toBe(LIMITS.graphConcurrency)
     const tooMany = Array.from({ length: 13 }, (_, i) => ({ key: `n${i}`, goal: `G${i}` }))
     expect(() => graph.validatePlan(tooMany)).toThrow(/12/)
     const chain = (length) =>
