@@ -3,7 +3,8 @@ import {
   buildSystemMessage,
   renderClusterNote,
   renderEnvironmentNote,
-  renderPermissionNote
+  renderPermissionNote,
+  systemBudgetFor
 } from '../../electron/main/agent/prompt'
 
 const fixedNow = new Date('2026-12-07T12:00:00Z')
@@ -82,5 +83,30 @@ describe('buildSystemMessage', () => {
         memoryText: 'MEMORY'
       })
     ).toMatchSnapshot()
+  })
+
+  it('caps optional sections when a system budget is given', () => {
+    const text = message({
+      projectInstructions: 'P'.repeat(20000),
+      memoryText: 'M'.repeat(8000),
+      knowledgeNote: '\n\n' + 'K'.repeat(8000),
+      maxChars: 4000
+    })
+    expect(text.length).toBeLessThanOrEqual(4000)
+    expect(text).toContain('你是运行在用户 Windows 桌面上的 Agent')
+    expect(text).toContain('当前权限为变更前确认')
+    expect(text).toContain('系统提示超出预算')
+  })
+
+  it('keeps optional sections intact when they fit', () => {
+    const text = message({ projectInstructions: 'ROOT', memoryText: 'MEM', maxChars: 12000 })
+    expect(text).toContain('ROOT')
+    expect(text).toContain('MEM')
+  })
+
+  it('derives a system budget of half the context budget', () => {
+    expect(systemBudgetFor(12000)).toBe(6000)
+    expect(systemBudgetFor(1000)).toBe(2000)
+    expect(systemBudgetFor(0)).toBe(0)
   })
 })

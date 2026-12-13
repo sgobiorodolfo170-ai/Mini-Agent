@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_MAX_CHARS,
+  MIN_MESSAGE_CHARS,
   compactAgentMessages,
   groupUnits,
+  messageChars,
   planAgentContext,
   renderDroppedTranscript,
   trimAgentMessages,
@@ -64,14 +66,19 @@ describe('trimAgentMessages', () => {
     expect(trimmed.filter((m) => m.role === 'assistant' && m.tool_calls).length).toBe(ids.length)
   })
 
-  it('keeps the newest tool pair even when it alone exceeds the budget', () => {
+  it('keeps the newest tool pair but truncates it to the budget', () => {
     const messages = [
       { role: 'system', content: 'S' },
       { role: 'user', content: '目标' },
       ...toolPair('huge', 30000)
     ]
     const trimmed = trimAgentMessages(messages, 2000)
-    expect(trimmed.some((m) => m.role === 'tool' && m.tool_call_id === 'huge')).toBe(true)
+    const tool = trimmed.find((m) => m.role === 'tool' && m.tool_call_id === 'huge')
+    expect(tool).toBeTruthy()
+    expect(String(tool.content).length).toBeLessThan(30000)
+    expect(String(tool.content)).toContain('内容已截断')
+    const total = trimmed.reduce((chars, message) => chars + messageChars(message), 0)
+    expect(total).toBeLessThanOrEqual(2000)
   })
 
   it('uses the documented default when no budget is configured', () => {
@@ -158,5 +165,38 @@ describe('planAgentContext / compactAgentMessages', () => {
   it('adds an extra-cut note when new units were dropped after the summary', () => {
     const out = withContextSummary(messages(), 7000, '摘要', 0)
     expect(out.some((m) => String(m.content).includes('摘要之后又有 1 段'))).toBe(true)
+  })
+
+  it('counts the summary against the budget', () => {
+    const out = withContextSummary(messages(), 4000, 'S'.repeat(3000), 0)
+    const total = out.reduce((chars, message) => chars + messageChars(message), 0)
+    expect(total).toBeLessThanOrEqual(4000)
+    expect(out.some((m) => String(m.content).includes('上下文摘要'))).toBe(true)
+  })
+
+  it('never shrinks the system identity message', () => {
+    const system = { role: 'system', content: 'S' }
+    const out = trimAgentMessages(
+      [system, { role: 'user', content: '目标' }, ...toolPair('huge', 10000)],
+      2000
+    )
+    expect(out[0]).toEqual(system)
+  })
+
+  it('keeps a minimum of each message when shrinking', () => {
+    const out = trimAgentMessages(
+      [
+        { role: 'system', content: 'S' },
+        { role: 'user', content: '目标' },
+        ...toolPair('a', 5000),
+        ...toolPair('b', 5000)
+      ],
+      1000
+    )
+    for (const message of out) {
+      if (message.role === 'tool') {
+        expect(String(message.content).length).toBeGreaterThanOrEqual(MIN_MESSAGE_CHARS)
+      }
+    }
   })
 })

@@ -55,7 +55,7 @@ const {
   renderDroppedTranscript,
   withContextSummary
 } = require('./context')
-const { buildSystemMessage } = require('./prompt')
+const { buildSystemMessage, systemBudgetFor } = require('./prompt')
 const { loadProjectInstructions } = require('./project-instructions')
 const { readMemoryFile } = require('./memory')
 const { parseMcpServersDetailed } = require('./mcp-client')
@@ -1736,7 +1736,10 @@ async function doAgentRun({
       cluster: state.cluster,
       knowledgeNote,
       projectInstructions,
-      memoryText
+      memoryText,
+      // 系统提示只占上下文预算的一半，AGENTS.md/记忆/知识库按剩余额度截断，
+      // 避免“身份提示 + 项目指令”把正文预算挤成负数。
+      maxChars: systemBudgetFor(contextChars)
     })
   }
   const baseMessages = [
