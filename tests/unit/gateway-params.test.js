@@ -6,9 +6,7 @@ import { effectiveParams } from '../../electron/main/gateway/index'
 // 会话级 contextPolicy 只作旧数据兼容层，不再由界面写入。
 // 真实形态：providers.models 在 DB 里存的是 JSON 字符串
 const provider = {
-  models: JSON.stringify([
-    { id: 'm1', temperature: 0.4, topP: 0.6, maxTokens: 512, maxChars: 9000 }
-  ])
+  models: JSON.stringify([{ id: 'm1', temperature: 0.4, topP: 0.6, maxTokens: 512 }])
 }
 
 describe('effectiveParams 采样参数优先级', () => {
@@ -17,7 +15,16 @@ describe('effectiveParams 采样参数优先级', () => {
     expect(p.temperature).toBe(0.4)
     expect(p.topP).toBe(0.6)
     expect(p.maxTokens).toBe(512)
-    expect(p.maxChars).toBe(9000)
+    // 历史消息预算不是模型参数：模型上残留的 maxChars 不生效。
+    expect(p.maxChars).toBeUndefined()
+  })
+
+  it('历史消息预算只取全局策略或旧会话策略', () => {
+    expect(effectiveParams({ maxChars: 20000 }, provider, 'm1', {}).maxChars).toBe(20000)
+    expect(effectiveParams({}, provider, 'm1', { maxChars: 32000 }).maxChars).toBe(32000)
+    expect(effectiveParams({ maxChars: 20000 }, provider, 'm1', { maxChars: 32000 }).maxChars).toBe(
+      20000
+    )
   })
 
   it('全局设置覆盖模型参数（仅覆盖显式设置过的字段）', () => {

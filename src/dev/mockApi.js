@@ -7,6 +7,8 @@ const now = () => Date.now()
 let counter = 0
 const uid = (p = 'mock') => `${p}-${now().toString(36)}-${(counter += 1).toString(36)}`
 const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)))
+// 开发 mock 下保存的 Key 明文，仅用于验证「查看明文」交互，不进入供应商列表。
+const mockKeySecrets = new Map()
 
 function loadSettings() {
   try {
@@ -49,6 +51,7 @@ function install() {
       showBall: true,
       closeToTray: true,
       agentMaxSteps: 15,
+      agentContextBudget: '',
       agentMcpServers: null,
       kbEmbedCpuLevel: 'low',
       agentHooks: '[]',
@@ -75,8 +78,8 @@ function install() {
       probeModel: 'mock-chat',
       enabled: true,
       models: [
-        { id: 'mock-chat', vision: false, maxChars: 12000, maxTokens: 2048 },
-        { id: 'mock-vision', vision: true, maxChars: 20000, maxTokens: 4096 }
+        { id: 'mock-chat', vision: false, maxTokens: 2048 },
+        { id: 'mock-vision', vision: true, maxTokens: 4096 }
       ],
       keys: [{ id: 'key-mock', label: '预览 Key', status: 'ok', lastError: null }]
     }
@@ -545,16 +548,25 @@ function install() {
           { id: 'mock-vision', vision: true }
         ]
       },
-      addKey: ({ providerId, label }) => {
+      addKey: ({ providerId, label, secret }) => {
         const p = findProvider(providerId)
         if (!p) throw new Error('供应商不存在')
         const key = { id: uid('key'), label: label || '', status: 'ok', lastError: null }
+        mockKeySecrets.set(key.id, String(secret || ''))
         p.keys.push(key)
         return key.id
       },
       removeKey: (id) => {
+        mockKeySecrets.delete(id)
         for (const p of providers) p.keys = p.keys.filter((k) => k.id !== id)
         return true
+      },
+      revealKey: (id) => {
+        if (mockKeySecrets.has(id)) return mockKeySecrets.get(id)
+        for (const p of providers) {
+          if (p.keys.some((k) => k.id === id)) return `sk-mock-${String(id).slice(-6)}`
+        }
+        throw new Error('Key 不存在')
       },
       probeKey: (id) => ({
         keyId: id,
@@ -646,7 +658,7 @@ function install() {
           name: o.name || '未命名项目',
           path: o.path || '',
           pinned: 0,
-          workspaceMode: o.workspaceMode === 'shared' ? 'shared' : 'worktree',
+          workspaceMode: o.workspaceMode === 'worktree' ? 'worktree' : 'shared',
           workspaceAutoMerge: o.workspaceAutoMerge === 0 ? 0 : 1,
           workspaceVerifyCommand: String(o.workspaceVerifyCommand || '').trim(),
           workspaceConflictStrategy: ['manual', 'ours', 'theirs'].includes(
@@ -654,6 +666,8 @@ function install() {
           )
             ? o.workspaceConflictStrategy
             : 'manual',
+          contextBudgetChars:
+            Number(o.contextBudgetChars) > 0 ? Number(o.contextBudgetChars) : null,
           createdAt: now(),
           updatedAt: now()
         }

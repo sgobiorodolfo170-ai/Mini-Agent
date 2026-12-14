@@ -33,6 +33,8 @@ describe('项目工作目录', () => {
     await win.getByTestId('project-workspace-index').uncheck()
     await win.getByTestId('project-name').fill('测试项目')
     await win.getByTestId('project-pick').click()
+    // 默认共享目录；勾选独立工作区后才出现验收命令与冲突策略
+    await win.getByTestId('project-worktree').check()
     await win.getByTestId('project-verify-command').fill('npm test')
     await win.getByTestId('project-conflict-strategy').selectOption('theirs')
     await win.screenshot({ path: '.e2e-artifacts/p8-project-verify-dialog.png' })

@@ -206,7 +206,8 @@ function listProjects(db) {
     .prepare(
       `SELECT id, name, path, pinned, sort, workspace_mode AS workspaceMode,
        workspace_auto_merge AS workspaceAutoMerge, workspace_verify_command AS workspaceVerifyCommand,
-       workspace_conflict_strategy AS workspaceConflictStrategy, created_at AS createdAt, updated_at AS updatedAt
+       workspace_conflict_strategy AS workspaceConflictStrategy,
+       context_budget_chars AS contextBudgetChars, created_at AS createdAt, updated_at AS updatedAt
        FROM projects WHERE deleted_at IS NULL ORDER BY pinned DESC, sort, created_at`
     )
     .all()
@@ -217,7 +218,8 @@ function getProject(db, id) {
     .prepare(
       `SELECT id, name, path, pinned, sort, workspace_mode AS workspaceMode,
        workspace_auto_merge AS workspaceAutoMerge, workspace_verify_command AS workspaceVerifyCommand,
-       workspace_conflict_strategy AS workspaceConflictStrategy, created_at AS createdAt, updated_at AS updatedAt
+       workspace_conflict_strategy AS workspaceConflictStrategy,
+       context_budget_chars AS contextBudgetChars, created_at AS createdAt, updated_at AS updatedAt
        FROM projects WHERE id = ? AND deleted_at IS NULL`
     )
     .get(id)
@@ -228,10 +230,12 @@ function createProject(
   {
     name,
     path,
-    workspaceMode = 'worktree',
+    // 默认共享目录：会话直接在项目路径工作；需要隔离/自动合并时在项目菜单里开启独立工作区。
+    workspaceMode = 'shared',
     workspaceAutoMerge = 1,
     workspaceVerifyCommand = '',
-    workspaceConflictStrategy = 'manual'
+    workspaceConflictStrategy = 'manual',
+    contextBudgetChars = null
   }
 ) {
   const t = now()
@@ -241,8 +245,8 @@ function createProject(
     .get()
   db.prepare(
     `INSERT INTO projects(id, name, path, sort, workspace_mode, workspace_auto_merge,
-     workspace_verify_command, workspace_conflict_strategy, created_at, updated_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?)`
+     workspace_verify_command, workspace_conflict_strategy, context_budget_chars, created_at, updated_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     id,
     name,
@@ -252,6 +256,7 @@ function createProject(
     workspaceAutoMerge ? 1 : 0,
     String(workspaceVerifyCommand || '').trim(),
     normalizeConflictStrategy(workspaceConflictStrategy),
+    Number(contextBudgetChars) > 0 ? Math.floor(Number(contextBudgetChars)) : null,
     t,
     t
   )
@@ -263,7 +268,7 @@ function updateProject(db, id, patch) {
   if (!cur) return null
   db.prepare(
     `UPDATE projects SET name=?, path=?, pinned=?, workspace_mode=?, workspace_auto_merge=?,
-     workspace_verify_command=?, workspace_conflict_strategy=?, updated_at=? WHERE id=?`
+     workspace_verify_command=?, workspace_conflict_strategy=?, context_budget_chars=?, updated_at=? WHERE id=?`
   ).run(
     patch.name !== undefined ? patch.name : cur.name,
     patch.path !== undefined ? patch.path : cur.path,
@@ -284,6 +289,11 @@ function updateProject(db, id, patch) {
     patch.workspaceConflictStrategy !== undefined
       ? normalizeConflictStrategy(patch.workspaceConflictStrategy)
       : cur.workspaceConflictStrategy,
+    patch.contextBudgetChars !== undefined
+      ? Number(patch.contextBudgetChars) > 0
+        ? Math.floor(Number(patch.contextBudgetChars))
+        : null
+      : cur.contextBudgetChars,
     now(),
     id
   )

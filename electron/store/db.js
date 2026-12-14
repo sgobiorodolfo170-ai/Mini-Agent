@@ -3,7 +3,7 @@ const path = require('path')
 
 const { RUN_SCHEMA, recoverRuns } = require('./run-storage')
 const { LEGACY_PERMISSION_MODES } = require('../main/agent/permission')
-const SCHEMA_VERSION = 26
+const SCHEMA_VERSION = 27
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS projects (
   sort INTEGER NOT NULL DEFAULT 0,
   workspace_verify_command TEXT,
   workspace_conflict_strategy TEXT NOT NULL DEFAULT 'manual',
+  context_budget_chars INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   deleted_at INTEGER
@@ -687,6 +688,16 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
           db.exec(
             "ALTER TABLE providers ADD COLUMN protocol TEXT NOT NULL DEFAULT 'chat_completions'"
           )
+        }
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+    if (current < 27) {
+      // v27：项目级上下文预算。历史消息预算不再是模型参数，而是 Agent/项目运行策略。
+      const { transaction } = require('../main/remote/protocol')
+      transaction(db, () => {
+        if (!columnExists(db, 'projects', 'context_budget_chars')) {
+          db.exec('ALTER TABLE projects ADD COLUMN context_budget_chars INTEGER')
         }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })

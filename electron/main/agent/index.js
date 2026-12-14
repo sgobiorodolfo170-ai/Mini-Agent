@@ -39,6 +39,8 @@ const {
   isVisionModel
 } = require('../gateway/index')
 const { contextCharsForModel, supportsTools, CHARS_PER_TOKEN } = require('../gateway/model-info')
+const { requestUsage } = require('../context-usage')
+const { renderKnowledgeNote, renderProjectBlock, renderMemoryBlock } = require('./prompt')
 const { decryptSecret } = require('../../store/keys')
 const { broadcast } = require('../notify')
 const { defineTools } = require('./tools')
@@ -62,6 +64,7 @@ const {
   createUsageCalibration,
   compactionMetrics
 } = require('./run-context')
+const { resolveContextBudgetChars } = require('./context-policy')
 const { evaluateCommandGate } = require('./tool-gate')
 const {
   resolveRunStatus,
@@ -563,6 +566,14 @@ function registerRuns(
       }
       const { provider, model } = resolveModel(db, conversationId)
       if (!provider || !model) throw new Error('未配置模型服务或模型')
+      // 上下文预算是 Agent/项目策略，不是模型参数：Run 显式值 > 项目 > Agent 全局。
+      const project = conv.projectId ? repos.getProject(db, conv.projectId) : null
+      const policyChars = resolveContextBudgetChars({
+        runChars: request.contextBudgetChars,
+        projectChars: project && project.contextBudgetChars,
+        agentChars: settings.agentContextBudget
+      })
+      const contextBudgetChars = contextCharsForModel(modelParams(provider, model), policyChars)
       const mandate = owner
         ? deriveSubMandate(owner.state.mandate, owner.state, request)
         : normalizeMandate(request.mandate)
@@ -623,6 +634,8 @@ function registerRuns(
           providerId: provider.id,
           model,
           permission,
+          // 本 Run 的上下文策略（已按 Run > 项目 > Agent 全局解析，并按模型窗口封顶）。
+          contextBudgetChars,
           cluster: !!(owner ? owner.state.cluster : request.cluster),
           workspacePolicy:
             owner && owner.state.permission !== 'confirm' && conv.projectId ? 'worktree' : 'shared',
@@ -766,14 +779,21 @@ function confirmDraftPlan({ planId, etag }) {
     planId,
     etag,
     assertParent: () => assertCanDelegate(db, draft.parentRunId, 'delegated', 0, { plan: true }),
-    commit: (tasks) =>
-      registerRuns(tasks, {
-        parentRunId: draft.parentRunId,
-        controlMode: 'delegated',
-        plan: true,
-        inTransaction: true,
-        deferEffects: true
-      })
+    commit: (tasks) => {
+      const parent = repos.getRun(db, draft.parentRunId)
+      const parentSpec = parent ? safeJson(parent.runSpecJson, {}) || {} : {}
+      const parentBudget = Number(parentSpec.contextBudgetChars) || undefined
+      return registerRuns(
+        tasks.map((task) => ({ ...task, contextBudgetChars: parentBudget })),
+        {
+          parentRunId: draft.parentRunId,
+          controlMode: 'delegated',
+          plan: true,
+          inTransaction: true,
+          deferEffects: true
+        }
+      )
+    }
   })
   for (const row of plan.result || []) publishRegistration(db, row)
   runQueue.schedule(db)
@@ -1442,7 +1462,20 @@ async function doAgentRun({
     }
   }
   const modelInfo = modelParams(provider, model)
-  const contextChars = contextCharsForModel(modelInfo, params.maxChars)
+  // 画布按项目隔离：没有项目的会话不注册画布工具；同一项目行也提供上下文预算策略。
+  const projectForCanvas = conv && conv.projectId ? repos.getProject(db, conv.projectId) : null
+  // 本 Run 的预算已在登记时解析进 spec；旧 Run 回退到项目/Agent 策略。
+  const runBudget = Number(spec && spec.contextBudgetChars)
+  const policyChars =
+    runBudget > 0
+      ? runBudget
+      : resolveContextBudgetChars({
+          projectChars: projectForCanvas && projectForCanvas.contextBudgetChars,
+          agentChars: settings.agentContextBudget
+        })
+  const contextChars = contextCharsForModel(modelInfo, policyChars)
+  // 上下文窗口弹窗的上限与模型参数保持一致：模型声明了 contextWindow 就用它，否则回退默认值。
+  const modelWindowChars = contextCharsForModel(modelInfo)
   // 压缩指标用：与上下文预算相同的字符→token 近似（模型可覆盖）。
   const charsPerToken = Number(modelInfo && modelInfo.charsPerToken) || CHARS_PER_TOKEN
   if (!supportsTools(modelInfo)) {
@@ -1452,8 +1485,6 @@ async function doAgentRun({
   }
   // 视觉能力来自模型条目的手工标记：未标记时工具不返回图片，避免供应商直接报错。
   const supportsVision = isVisionModel(provider, model)
-  // 画布按项目隔离：没有项目的会话不注册画布工具。
-  const projectForCanvas = conv && conv.projectId ? repos.getProject(db, conv.projectId) : null
   const electron = require('electron')
   const worktreePath =
     workspaceInfo && workspaceInfo.mode === 'worktree' ? workspaceInfo.path : null
@@ -1632,6 +1663,7 @@ async function doAgentRun({
       goal,
       conversationId: targetId,
       title,
+      contextBudgetChars: contextChars,
       idempotencyKey: callId
     })
   ctx.runPlan = (opts, callId) =>
@@ -1752,6 +1784,12 @@ async function doAgentRun({
     projectInstructions,
     memoryText
   })
+  // 上下文明细里把 system 中的可选分片单独归类；长度按真实渲染文案计算。
+  const systemParts = {
+    knowledge: renderKnowledgeNote(knowledgeNote).length,
+    project: renderProjectBlock(projectInstructions).length,
+    memory: renderMemoryBlock(memoryText).length
+  }
   const { messages } = buildRunMessages({
     systemMessage,
     context: spec.context,
@@ -1762,6 +1800,8 @@ async function doAgentRun({
   let lastDecision = { allowed: true, confirmedBy: 'auto' }
   let callCount = 0
   let finalContent = ''
+  // 最近一次模型请求的上下文明细：随消息 meta 持久化，供输入区的「上下文窗口」弹层展示。
+  let lastContextUsage = null
   // 当前这次模型调用已流出的正文：用户停止时保留已生成内容（与普通对话路径一致），而不是清空
   let streamedContent = ''
   let stepsUsed = 0
@@ -1935,6 +1975,19 @@ async function doAgentRun({
     if (Number.isFinite(tokenLimit)) payload.max_tokens = tokenLimit
     if (Number(params.temperature) >= 0) payload.temperature = Number(params.temperature)
     if (Number(params.topP) > 0) payload.top_p = Number(params.topP)
+    // 与真实请求同源统计：消息（含裁剪/摘要后的结果）、工具 schema、系统提示各分片。
+    lastContextUsage = requestUsage({
+      messages: requestMessages,
+      tools: payload.tools,
+      limitChars: modelWindowChars,
+      parts: systemParts
+    })
+    broadcast('chat:event', {
+      type: 'context',
+      conversationId,
+      msgId: assistantMsgId,
+      ...lastContextUsage
+    })
     streamedContent = ''
     const r = await chatStream(
       { baseUrl: provider.base_url, apiKey, payload, protocol: provider.protocol },
@@ -2266,7 +2319,7 @@ async function doAgentRun({
       )
     }
     const rows = registerRuns(
-      list.map((item) => ({ goal: item })),
+      list.map((item) => ({ goal: item, contextBudgetChars: contextChars })),
       {
         parentRunId: runId,
         controlMode: 'delegated',
@@ -2411,10 +2464,16 @@ async function doAgentRun({
     content: finalContent,
     stepsUsed,
     acceptanceStatus: acceptancePolicy && status === 'done' ? 'pending' : null,
-    // 四级权限后所有消息都是 agent 运行：知识库引用要像普通对话路径一样挂到消息 meta，供「引用」角标展示
+    // 四级权限后所有消息都是 agent 运行：知识库引用要像普通对话路径一样挂到消息 meta，供「引用」角标展示；
+    // 上下文明细同样落库，重启后弹层仍能回显最近一次请求的真实构成。
     meta:
-      status === 'done' && (knowledgeResult.refs || []).length
-        ? { kbRefs: knowledgeResult.refs }
+      lastContextUsage || (status === 'done' && (knowledgeResult.refs || []).length)
+        ? {
+            ...(lastContextUsage ? { contextUsage: lastContextUsage } : {}),
+            ...(status === 'done' && (knowledgeResult.refs || []).length
+              ? { kbRefs: knowledgeResult.refs }
+              : {})
+          }
         : undefined
   })
   if (acceptancePolicy && status === 'done') {

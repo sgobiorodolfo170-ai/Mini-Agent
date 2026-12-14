@@ -125,6 +125,43 @@ describe('对话全链路（真实 UI → IPC → 网关 → mock 模型服务�
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   })
 
+  it('上下文窗口弹层：展示真实请求的全部分类，而不只是消息字数', async () => {
+    const { win, mock } = ctx
+    await setupProviderAndKey(win, mock.url, 'sk-good')
+    await startChat(win, '你好')
+    await win.getByText('E2E模拟回复').waitFor({ timeout: 25000 })
+    await win.getByText('生成中…').waitFor({ state: 'detached', timeout: 20000 })
+
+    await win.getByTestId('composer-usage').click()
+    const popover = win.getByTestId('composer-usage-popover')
+    await popover.waitFor()
+    const text = await popover.innerText()
+    // 来自主进程对真实请求的拆解：系统提示、工具定义、用户消息都要在
+    expect(text).toContain('系统提示')
+    expect(text).toContain('工具定义')
+    expect(text).toContain('用户消息')
+    await win.keyboard.press('Escape')
+  })
+
+  it('草稿按会话隔离：切换会话只显示各自的未发送内容', async () => {
+    const { win } = ctx
+    await win.getByTestId('nav-chat').click()
+    await win.getByTestId('new-conv').click()
+    const input = win.getByTestId('chat-input')
+    await input.fill('会话一的草稿')
+
+    // 新建第二个会话：输入框应为空，不能带着上一个会话的草稿
+    await win.getByTestId('new-conv').click()
+    expect(await input.inputValue()).toBe('')
+    await input.fill('会话二的草稿')
+
+    // 列表按最近更新排序：第二个会话在前，第一个会话在后
+    await win.getByTestId('conv-item').nth(1).click()
+    expect(await input.inputValue()).toBe('会话一的草稿')
+    await win.getByTestId('conv-item').nth(0).click()
+    expect(await input.inputValue()).toBe('会话二的草稿')
+  })
+
   it('重启后：供应商/Key/会话/消息全部持久化', async () => {
     await setupProviderAndKey(ctx.win, ctx.mock.url, 'sk-good')
     await startChat(ctx.win, '持久化问题')

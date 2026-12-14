@@ -39,6 +39,7 @@ const { isPathAllowed } = require('./agent/guard')
 const { broadcast } = require('./notify')
 const scheduler = require('./gateway/scheduler')
 const sessionsApi = require('./agent/sessions')
+const { createContinueTurn } = require('./agent/continue-turn')
 const { getHub } = require('./events/hub')
 const { parseHooks, runHooks, STAGES, ACTIONS } = require('./events/hooks')
 const runtimeLog = require('./runtime-log')
@@ -198,6 +199,7 @@ function startModelDownload(id) {
 
 function registerIpc(ctx) {
   const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => fn(...args))
+  const continueTurn = createContinueTurn({ dbm, repos, agent, gateway })
   const attachmentDir = pathMod.join(app.getPath('temp'), 'MiniAgent', 'chat-attachments')
   cleanupAttachments(attachmentDir)
   ipcMain.on('app:startDrag', (event, filePath) => {
@@ -260,7 +262,17 @@ function registerIpc(ctx) {
       .listProviders(db)
       .map((p) => ({ ...providerOut(p), keys: repos.listKeys(db, p.id) }))
   })
-  h('providers:save', (p) => {
+  h('providers:save', (input) => {
+    const p = input && typeof input === 'object' ? { ...input } : input
+    if (p && Array.isArray(p.models)) {
+      // 历史消息预算是运行策略，不是模型固有参数：主进程再做一次清理。
+      p.models = p.models.map((m) => {
+        if (!m || typeof m !== 'object') return m
+        const copy = { ...m }
+        delete copy.maxChars
+        return copy
+      })
+    }
     const id = repos.saveProvider(dbm.get(), p)
     const sched = getScheduler()
     if (sched) sched.reset(id)
@@ -297,6 +309,14 @@ function registerIpc(ctx) {
       secretEnc: await encryptSecret(String(secret || ''))
     })
   )
+  // 仅本地 UI 的显式操作：解密单把 Key 返回明文，由渲染层限时展示后清除。
+  h('keys:reveal', async (id) => {
+    const k = repos.getKeyWithSecret(dbm.get(), id)
+    if (!k) throw new Error('Key 不存在')
+    const secret = await decryptSecret(k.secretEnc)
+    if (!secret) throw new Error('Key 无法解密')
+    return secret
+  })
   h('keys:remove', (id) => {
     repos.softDeleteKey(dbm.get(), id)
     return true
@@ -415,13 +435,22 @@ function registerIpc(ctx) {
     const conflictStrategy = String((o && o.workspaceConflictStrategy) || 'manual')
     if (!['manual', 'ours', 'theirs'].includes(conflictStrategy))
       throw new Error('工作区冲突策略无效')
+    const contextBudgetChars = Number(o && o.contextBudgetChars)
+    if (
+      contextBudgetChars &&
+      (!Number.isFinite(contextBudgetChars) ||
+        contextBudgetChars < 2000 ||
+        contextBudgetChars > 10000000)
+    )
+      throw new Error('上下文预算需在 2,000–10,000,000 字符之间')
     const r = repos.createProject(dbm.get(), {
       name,
       path: dir,
       workspaceMode: o && o.workspaceMode,
       workspaceAutoMerge: o && o.workspaceAutoMerge !== undefined ? o.workspaceAutoMerge : 1,
       workspaceVerifyCommand: verifyCommand,
-      workspaceConflictStrategy: conflictStrategy
+      workspaceConflictStrategy: conflictStrategy,
+      contextBudgetChars: contextBudgetChars || null
     })
     const workspaceIndex =
       o && o.createWorkspaceIndex === true
@@ -448,6 +477,12 @@ function registerIpc(ctx) {
       const strategy = String(patch.workspaceConflictStrategy || 'manual')
       if (!['manual', 'ours', 'theirs'].includes(strategy)) throw new Error('工作区冲突策略无效')
       patch = { ...patch, workspaceConflictStrategy: strategy }
+    }
+    if (patch && patch.contextBudgetChars !== undefined) {
+      const budget = Number(patch.contextBudgetChars)
+      if (budget && (!Number.isFinite(budget) || budget < 2000 || budget > 10000000))
+        throw new Error('上下文预算需在 2,000–10,000,000 字符之间')
+      patch = { ...patch, contextBudgetChars: budget || null }
     }
     const r = repos.updateProject(db, id, patch || {})
     if (!r) throw new Error('项目不存在')
@@ -486,8 +521,9 @@ function registerIpc(ctx) {
   // chat
   h('chat:send', (o) => gateway.sendChat(o))
   h('chat:stop', (msgId) => gateway.stopChat(msgId))
-  h('chat:regenerate', (cid) => gateway.regenerate(cid))
-  h('chat:editResend', (o) => gateway.editResend(o))
+  // Agent 轮次回到 Agent 链路（工具/项目上下文），普通轮次仍走网关流式补全。
+  h('chat:regenerate', (cid) => continueTurn.regenerate(cid))
+  h('chat:editResend', (o) => continueTurn.editResend(o || {}))
   h('chat:optimizePrompt', (o) => gateway.optimizePrompt(o))
   h('chat:messageDelete', (msgId) => {
     const m = repos.softDeleteMessage(dbm.get(), msgId)

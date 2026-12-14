@@ -60,6 +60,9 @@ export const useSettingsStore = defineStore('settings', {
       await window.api.providers.removeKey(id)
       await this.reloadProviders()
     },
+    revealKey(id) {
+      return window.api.providers.revealKey(id)
+    },
     async probeKey(id) {
       const r = await window.api.providers.probeKey(id)
       await this.reloadProviders()

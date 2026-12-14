@@ -19,7 +19,6 @@ function normalizeModelInfo(model) {
     label: source.label ? String(source.label) : '',
     hint: source.hint ? String(source.hint) : '',
     maxTokens: positiveNumber(source.maxTokens),
-    maxChars: positiveNumber(source.maxChars),
     contextWindow: positiveNumber(source.contextWindow),
     // 可选的字符/token 比例：默认保守 2；接入方可用 usage 校准后按模型覆盖。
     charsPerToken: positiveNumber(source.charsPerToken) || CHARS_PER_TOKEN,
@@ -29,9 +28,11 @@ function normalizeModelInfo(model) {
   }
 }
 
+// 历史消息预算不是模型固有参数：只接受调用方（Agent/项目/运行）传入的策略值。
+// 模型只提供能力（上下文窗口），策略与执行分别由 Agent 和 Context Manager 负责。
 function contextCharsForModel(model, explicitMaxChars = null) {
   const info = normalizeModelInfo(model)
-  const maxChars = positiveNumber(explicitMaxChars) || info.maxChars
+  const maxChars = positiveNumber(explicitMaxChars)
   const windowChars = info.contextWindow
     ? Math.floor(info.contextWindow * info.charsPerToken)
     : null

@@ -21,6 +21,7 @@ function stubApi() {
       remove: vi.fn(async () => {}),
       addKey: vi.fn(async () => ({})),
       removeKey: vi.fn(async () => {}),
+      revealKey: vi.fn(async () => 'sk-revealed'),
       probeKey: vi.fn(async () => ({ ok: true })),
       probeAll: vi.fn(async () => [{ ok: false }]),
       fetchModels: vi.fn(async () => ['m1'])
@@ -149,6 +150,12 @@ describe('settings store 修改操作', () => {
     await s.init()
     expect(await s.probeKey('key1')).toEqual({ ok: true })
     expect(await s.probeAll('p1')).toEqual([{ ok: false }])
+  })
+
+  it('revealKey 直接透传，不写入 store', async () => {
+    const s = useSettingsStore()
+    expect(await s.revealKey('key1')).toBe('sk-revealed')
+    expect(window.api.providers.revealKey).toHaveBeenCalledWith('key1')
   })
 
   it('fetchModels 直接透传', async () => {

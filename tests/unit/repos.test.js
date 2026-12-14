@@ -238,15 +238,33 @@ describe('projects + conversation categorization', () => {
     const p1 = repos.createProject(db, {
       name: '项目A',
       path: 'C:\\a',
-      workspaceVerifyCommand: 'npm test'
+      workspaceVerifyCommand: 'npm test',
+      contextBudgetChars: 120000
     })
     const p2 = repos.createProject(db, { name: '项目B', path: 'C:\\b' })
+    // 默认共享目录：会话直接以项目路径为工作区；独立工作区需显式开启
+    expect(p1.workspaceMode).toBe('shared')
+    expect(p2.workspaceMode).toBe('shared')
+    const p3 = repos.createProject(db, {
+      name: '项目C',
+      path: 'C:\\c',
+      workspaceMode: 'worktree'
+    })
+    expect(p3.workspaceMode).toBe('worktree')
+    repos.softDeleteProject(db, p3.id)
     expect(repos.listProjects(db).map((p) => p.name)).toEqual(['项目A', '项目B'])
     expect(p1.workspaceVerifyCommand).toBe('npm test')
+    expect(p1.contextBudgetChars).toBe(120000)
     const up = repos.updateProject(db, p1.id, { name: '项目A2', workspaceVerifyCommand: '' })
     expect(up.name).toBe('项目A2')
     expect(up.workspaceVerifyCommand).toBe('')
     expect(up.path).toBe('C:\\a')
+    expect(repos.updateProject(db, p1.id, { contextBudgetChars: 200000 }).contextBudgetChars).toBe(
+      200000
+    )
+    expect(
+      repos.updateProject(db, p1.id, { contextBudgetChars: null }).contextBudgetChars
+    ).toBeNull()
     const cid = repos.createConversation(db, { title: '归组会话', projectId: p1.id }).id
     expect(repos.getConversation(db, cid).projectId).toBe(p1.id)
     expect(repos.countProjectSessions(db, p1.id)).toBe(1)

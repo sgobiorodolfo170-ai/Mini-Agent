@@ -48,6 +48,7 @@ function buildMain() {
       fetchModels: (id, baseUrl) => inv('providers:fetchModels', { id, baseUrl }),
       addKey: (o) => inv('keys:add', o),
       removeKey: (id) => inv('keys:remove', id),
+      revealKey: (id) => inv('keys:reveal', id),
       probeKey: (id) => inv('keys:probe', id),
       probeAll: (pid) => inv('keys:probeAll', pid),
       events: () => inv('keys:events')

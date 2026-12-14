@@ -30,6 +30,7 @@ const section = computed({
 // ---------- 初始化同步（F09）：表单跟随 store 初始化完成再取值，避免默认值覆盖已存配置 ----------
 const hotkeys = ref({ quick: 'Alt+Space', selection: 'Alt+Q', capture: 'Alt+S' })
 const maxSteps = ref(15)
+const contextBudget = ref('')
 const mcpServersJson = ref('')
 const mcpDiagnostics = ref([])
 const mcpValidationError = ref('')
@@ -76,6 +77,10 @@ function showMcpDiagnostics(result) {
 async function syncFromStore() {
   hotkeys.value = { ...settings.hotkeys }
   maxSteps.value = Number(settings.settings.agentMaxSteps) || 15
+  contextBudget.value =
+    Number(settings.settings.agentContextBudget) > 0
+      ? Number(settings.settings.agentContextBudget)
+      : ''
   const raw = settings.settings.agentMcpServers
   const text = raw == null ? '' : String(raw)
   mcpServersJson.value = text
@@ -263,6 +268,8 @@ async function saveHotkeys() {
 // 编辑即保存：普通字段直接落库
 function saveAgent() {
   settings.set('agentMaxSteps', Number(maxSteps.value) || 15)
+  const budget = Number(contextBudget.value)
+  settings.set('agentContextBudget', Number.isFinite(budget) && budget > 0 ? budget : '')
 }
 function mcpDiagnosticText(d) {
   const codes = {
@@ -458,11 +465,17 @@ async function toggleSandbox() {
 
 // ---------- 会话（全局采样参数） ----------
 // 这里的「会话」是全局默认：对所有会话生效，不再按单个会话单独设置。
-// 落库键 chatSampling；优先级见 gateway.effectiveParams（全局 → 模型参数 → 服务端默认）。
+// 落库键 chatSampling；历史消息预算属于 Agent 策略，优先级见 gateway.effectiveParams。
 const SAMPLING_FIELDS = [
   { key: 'temperature', label: '随机性', api: 'temperature', help: '越低越稳定、越高越发散' },
   { key: 'topP', label: '核采样', api: 'top_p', help: '控制候选词范围' },
-  { key: 'keepTurns', label: '保留轮数', api: 'keepTurns', help: '最近 N 轮对话进入上下文' }
+  { key: 'keepTurns', label: '保留轮数', api: 'keepTurns', help: '最近 N 轮对话进入上下文' },
+  {
+    key: 'maxChars',
+    label: '历史消息预算',
+    api: 'maxChars',
+    help: '普通对话进入请求的字符上限；留空按模型窗口'
+  }
 ]
 const PRESETS = {
   temperature: [
@@ -479,6 +492,11 @@ const PRESETS = {
     { label: '精简', value: 6, hint: '短会话，省 token' },
     { label: '标准', value: 20, hint: '推荐默认' },
     { label: '长程', value: 50, hint: '多轮长对话' }
+  ],
+  maxChars: [
+    { label: '聊天', value: 20000, hint: '普通聊天 Agent' },
+    { label: '开发', value: 120000, hint: '代码开发 Agent' },
+    { label: '分析', value: 200000, hint: '大型项目分析 Agent' }
   ]
 }
 // 本地草稿跟随 store 初始化后再取值，避免用默认值覆盖已存配置（F09）
@@ -843,7 +861,7 @@ async function openLogFolder() {
             <div>
               <h2 class="text-base font-semibold">会话</h2>
               <p class="text-xs text-ink-muted mt-1">
-                以下参数对所有会话生效。留空表示不设置，回退到该模型自身的参数或服务端默认。
+                以下参数对所有会话生效。留空表示不设置：采样参数回退到服务端默认，历史消息预算按模型上下文窗口。
               </p>
             </div>
 
@@ -862,10 +880,20 @@ async function openLogFolder() {
                     class="field-input !h-8 !w-20 shrink-0"
                     :data-testid="'chat-input-' + f.key"
                     :value="samplingValue(f.key)"
-                    :placeholder="f.key === 'keepTurns' ? '20' : '默认'"
-                    :step="f.key === 'keepTurns' ? 1 : 0.1"
+                    :placeholder="
+                      f.key === 'keepTurns' ? '20' : f.key === 'maxChars' ? '按模型窗口' : '默认'
+                    "
+                    :step="f.key === 'keepTurns' || f.key === 'maxChars' ? 1 : 0.1"
                     :min="f.key === 'keepTurns' ? 1 : 0"
-                    :max="f.key === 'temperature' ? 2 : f.key === 'topP' ? 1 : 100"
+                    :max="
+                      f.key === 'temperature'
+                        ? 2
+                        : f.key === 'topP'
+                          ? 1
+                          : f.key === 'maxChars'
+                            ? 10000000
+                            : 100
+                    "
                     :aria-label="f.label"
                     @change="onSamplingInput(f.key, $event)"
                   />
@@ -1089,6 +1117,23 @@ async function openLogFolder() {
                     @change="saveAgent"
                   />
                 </label>
+                <label class="block mt-3">
+                  <span class="field-label">上下文预算（字符）</span>
+                  <input
+                    v-model="contextBudget"
+                    type="number"
+                    min="2000"
+                    max="10000000"
+                    class="field-input"
+                    placeholder="自动（模型窗口）"
+                    data-testid="agent-context-budget"
+                    @change="saveAgent"
+                  />
+                </label>
+                <p class="field-help mt-1">
+                  Agent 运行的历史消息预算；项目可在项目菜单中覆盖，单个 Run
+                  也可显式指定。留空按模型上下文窗口。
+                </p>
                 <p class="field-help mt-1">
                   项目会话使用会话页「项目」中添加的目录；独立会话使用内置公共目录（安装目录内
                   workspace）。

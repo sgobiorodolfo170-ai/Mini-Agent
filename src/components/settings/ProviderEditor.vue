@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import StatusBadge from '../StatusBadge.vue'
 import UiIcon from '../UiIcon.vue'
 import ProviderBrandMark from './ProviderBrandMark.vue'
@@ -29,7 +29,7 @@ const draft = ref({
   enabled: props.provider.enabled !== false,
   models: JSON.parse(
     JSON.stringify(Array.isArray(props.provider.models) ? props.provider.models : [])
-  )
+  ).map((m) => ({ ...m, reasoning: m.reasoning !== false }))
 })
 const origin = JSON.stringify(draft.value)
 const dirty = computed(() => JSON.stringify(draft.value) !== origin)
@@ -69,6 +69,49 @@ const keyTarget = ref(false)
 const keyVisible = ref(false)
 const keyBusy = ref(false)
 const keyForm = ref({ label: '', secret: '' })
+// 已保存 Key 的明文只在显式操作后短暂显示，避免长期停留在 DOM 中。
+const REVEAL_MS = 20000
+const revealedKeys = ref({})
+const revealTimers = new Map()
+
+function hideKey(id) {
+  const timer = revealTimers.get(id)
+  if (timer) clearTimeout(timer)
+  revealTimers.delete(id)
+  if (!revealedKeys.value[id]) return
+  const next = { ...revealedKeys.value }
+  delete next[id]
+  revealedKeys.value = next
+}
+
+async function toggleKeyReveal(k) {
+  if (revealedKeys.value[k.id]) {
+    hideKey(k.id)
+    return
+  }
+  const ok = await ui.confirm({
+    title: '显示 API Key 明文',
+    message: `在界面上显示 Key「${k.label || k.id.slice(0, 8)}」的明文？`,
+    impact: '明文将在 20 秒后自动隐藏；请避免录屏或截图。',
+    confirmText: '显示'
+  })
+  if (!ok) return
+  try {
+    const secret = await store.revealKey(k.id)
+    revealedKeys.value = { ...revealedKeys.value, [k.id]: secret }
+    revealTimers.set(
+      k.id,
+      setTimeout(() => hideKey(k.id), REVEAL_MS)
+    )
+  } catch (e) {
+    ui.toast('读取 Key 失败：' + String((e && e.message) || e), 'error')
+  }
+}
+
+onBeforeUnmount(() => {
+  for (const timer of revealTimers.values()) clearTimeout(timer)
+  revealTimers.clear()
+})
 // 输入了密钥但还没点「保存」时，离开或保存供应商都不能静默丢弃。
 const keyDraft = computed(() => !!keyForm.value.secret.trim())
 const hasUnsaved = computed(() => dirty.value || keyDraft.value)
@@ -231,7 +274,7 @@ function addSelected() {
   }
   for (const id of chosen) {
     if (!draft.value.models.some((m) => m.id === id)) {
-      draft.value.models.push({ id, vision: false })
+      draft.value.models.push({ id, vision: false, reasoning: true })
     }
   }
   pulled.value.forEach((m) => (m.checked = false))
@@ -257,7 +300,8 @@ const MAX_TOKENS_OPTIONS = [
   { value: 8192, label: '8K（8,192）' },
   { value: 16384, label: '16K（16,384）' },
   { value: 32768, label: '32K（32,768）' },
-  { value: 65536, label: '64K（65,536）' }
+  { value: 65536, label: '64K（65,536）' },
+  { value: 131072, label: '128K（131,072）' }
 ]
 
 const CONTEXT_WINDOW_OPTIONS = [
@@ -270,17 +314,6 @@ const CONTEXT_WINDOW_OPTIONS = [
   { value: 200000, label: '200K（200,000）' },
   { value: 262144, label: '256K（262,144）' },
   { value: 1048576, label: '1M（1,048,576）' }
-]
-
-const MAX_CHARS_OPTIONS = [
-  { value: '', label: '默认（12,000）' },
-  { value: 4000, label: '4,000' },
-  { value: 8000, label: '8,000' },
-  { value: 12000, label: '12,000' },
-  { value: 20000, label: '20,000' },
-  { value: 32000, label: '32,000' },
-  { value: 64000, label: '64,000' },
-  { value: 128000, label: '128,000' }
 ]
 
 function modelParam(m, field) {
@@ -310,16 +343,27 @@ function setModelFlag(m, field, value) {
 
 function resetModelParams(m) {
   m.maxTokens = null
-  m.maxChars = null
   m.contextWindow = null
   m.tools = undefined
-  m.reasoning = false
+  m.reasoning = true
 }
 
 function contextText(m) {
   const n = Number(m && m.contextWindow)
   if (!Number.isFinite(n) || n <= 0) return ''
   return n >= 1000 ? `${Math.round(n / 1000)}K 上下文` : `${n} 上下文`
+}
+
+// 与 gateway/model-info.contextCharsForModel 同口径：模型只提供窗口能力，
+// 实际历史预算由 Agent/项目策略决定。
+function windowBudgetText(m) {
+  const windowTokens = Number(m && m.contextWindow)
+  const ratio = Number(m && m.charsPerToken) > 0 ? Number(m.charsPerToken) : 2
+  if (!Number.isFinite(windowTokens) || windowTokens <= 0) {
+    return '未设置上下文窗口：预算由 Agent/项目策略或默认 12,000 字符决定'
+  }
+  const chars = Math.floor(windowTokens * ratio)
+  return `窗口最多容纳约 ${chars.toLocaleString('zh-CN')} 字符（≈${windowTokens.toLocaleString('zh-CN')} tokens）；实际预算由 Agent/项目策略决定`
 }
 
 const probeOptions = computed(() => {
@@ -355,7 +399,12 @@ async function save() {
       probeIntervalMin: Math.max(1, Number(draft.value.probeIntervalMin) || 30),
       probeModel: draft.value.probeModel.trim() || null,
       enabled: draft.value.enabled,
-      models: draft.value.models
+      // 历史消息预算是运行策略，不是模型固有参数：保存时清除旧数据。
+      models: draft.value.models.map((m) => {
+        const copy = { ...m }
+        delete copy.maxChars
+        return copy
+      })
     })
     // 保存后回到供应商列表，列表本身即为结果反馈，不再叠加 toast。
     emit('saved')
@@ -637,7 +686,7 @@ async function requestClose() {
                 恢复默认
               </button>
             </div>
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label>
                 <span class="field-label !text-xs">最大输出长度（tokens）</span>
                 <select
@@ -672,27 +721,16 @@ async function requestClose() {
                     {{ opt.label }}
                   </option>
                 </select>
-                <span class="field-help !mt-0.5">用于预估上下文占用</span>
-              </label>
-              <label>
-                <span class="field-label !text-xs">历史消息预算（字符）</span>
-                <select
-                  :value="modelParam(m, 'maxChars')"
-                  data-testid="model-max-chars"
-                  class="field-input !h-8 text-xs"
-                  @change="setModelParam(m, 'maxChars', $event.target.value)"
-                >
-                  <option
-                    v-for="opt in paramOptions(MAX_CHARS_OPTIONS, m, 'maxChars')"
-                    :key="String(opt.value)"
-                    :value="opt.value"
-                  >
-                    {{ opt.label }}
-                  </option>
-                </select>
-                <span class="field-help !mt-0.5">进入请求的历史正文上限</span>
+                <span class="field-help !mt-0.5">模型总窗口（tokens），能力上限</span>
               </label>
             </div>
+            <p class="text-[11px] leading-relaxed text-ink-muted">
+              模型只声明能力（上下文窗口）；历史消息预算由 Agent 按任务与项目制定策略，Context
+              Manager 执行（70% 预压缩、90% 硬裁剪）。同一模型在不同 Agent 中可使用不同预算。
+            </p>
+            <p class="text-[11px] text-ink-muted" data-testid="model-window-budget">
+              {{ windowBudgetText(m) }}
+            </p>
             <div class="flex flex-wrap items-center gap-4 text-xs text-ink-secondary">
               <label class="flex items-center gap-1.5">
                 <input
@@ -708,7 +746,7 @@ async function requestClose() {
                 <input
                   type="checkbox"
                   class="accent-brand"
-                  :checked="m.reasoning === true"
+                  :checked="m.reasoning !== false"
                   data-testid="model-reasoning"
                   @change="setModelFlag(m, 'reasoning', $event.target.checked)"
                 />
@@ -771,15 +809,15 @@ async function requestClose() {
             <span class="badge bg-subtle text-ink-muted">{{ providerKeys.length }}</span>
           </h3>
           <p class="mt-0.5 text-xs text-ink-muted">
-            DPAPI 加密存储；调度时自动故障转移或轮询，已保存的 Key 不会回显明文。
+            DPAPI 加密存储；调度时自动故障转移或轮询，已保存的 Key 默认不回显明文。
           </p>
         </div>
         <button
           class="btn-compact btn-secondary"
           data-testid="k-toggle-visible"
-          :title="keysVisible ? '隐藏 API Keys' : '显示 API Keys'"
-          :aria-label="keysVisible ? '隐藏 API Keys' : '显示 API Keys'"
-          :aria-pressed="keysVisible ? 'false' : 'true'"
+          :title="keysVisible ? '隐藏 Key 列表' : '显示 Key 列表'"
+          :aria-label="keysVisible ? '隐藏 Key 列表' : '显示 Key 列表'"
+          :aria-pressed="keysVisible ? 'true' : 'false'"
           @click="keysVisible = !keysVisible"
         >
           <UiIcon :name="keysVisible ? 'eye' : 'eyeOff'" :size="14" />
@@ -861,12 +899,28 @@ async function requestClose() {
             {{ k.label || `Key ${i + 1}` }}
           </span>
           <span
+            v-if="revealedKeys[k.id]"
+            data-testid="key-plaintext"
+            class="w-full break-all rounded bg-subtle px-1.5 py-1 font-code text-[11px] text-ink-secondary"
+          >
+            {{ revealedKeys[k.id] }}
+          </span>
+          <span
             v-if="k.lastError"
             class="max-w-[240px] truncate text-[11px] text-ink-muted"
             :title="k.lastError"
           >
             {{ k.lastError }}
           </span>
+          <button
+            class="icon-btn-sm !h-7 !w-7"
+            data-testid="k-reveal"
+            :aria-label="revealedKeys[k.id] ? '隐藏明文' : '查看明文'"
+            :title="revealedKeys[k.id] ? '隐藏明文' : '查看明文'"
+            @click="toggleKeyReveal(k)"
+          >
+            <UiIcon :name="revealedKeys[k.id] ? 'eyeOff' : 'eye'" :size="13" />
+          </button>
           <button class="text-xs text-link hover:underline" @click="probeKey(k)">探测</button>
           <button class="text-xs text-red-600 hover:underline" @click="removeKey(k)">删除</button>
         </div>

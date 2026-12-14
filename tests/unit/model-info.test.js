@@ -15,7 +15,6 @@ describe('model-info', () => {
       label: '',
       hint: '',
       maxTokens: null,
-      maxChars: null,
       contextWindow: null,
       charsPerToken: CHARS_PER_TOKEN,
       vision: false,
@@ -36,9 +35,13 @@ describe('model-info', () => {
     expect(supportsVision({ vision: 'true' })).toBe(false)
   })
 
-  it('uses maxChars when no contextWindow is configured', () => {
-    expect(contextCharsForModel({ maxChars: 8000 })).toBe(8000)
+  it('uses the explicit policy budget when no contextWindow is configured', () => {
+    expect(contextCharsForModel({}, 8000)).toBe(8000)
     expect(contextCharsForModel({}, 6000)).toBe(6000)
+  })
+
+  it('ignores a legacy maxChars stored on the model', () => {
+    expect(contextCharsForModel({ maxChars: 8000 })).toBe(DEFAULT_CONTEXT_CHARS)
   })
 
   it('converts contextWindow to conservative character budget', () => {
@@ -51,12 +54,10 @@ describe('model-info', () => {
     expect(contextCharsForModel({ contextWindow: 1000, charsPerToken: 0 })).toBe(2000)
   })
 
-  it('takes the smaller of maxChars and contextWindow', () => {
-    expect(contextCharsForModel({ maxChars: 30000, contextWindow: 8000 })).toBe(
-      8000 * CHARS_PER_TOKEN
-    )
-    expect(contextCharsForModel({ maxChars: 4000, contextWindow: 128000 })).toBe(4000)
-    expect(contextCharsForModel({ maxChars: 30000, contextWindow: 8000 }, 5000)).toBe(5000)
+  it('takes the smaller of the policy budget and contextWindow', () => {
+    expect(contextCharsForModel({ contextWindow: 8000 }, 30000)).toBe(8000 * CHARS_PER_TOKEN)
+    expect(contextCharsForModel({ contextWindow: 128000 }, 4000)).toBe(4000)
+    expect(contextCharsForModel({ contextWindow: 8000 }, 5000)).toBe(5000)
   })
 
   it('falls back to the default when nothing is configured', () => {

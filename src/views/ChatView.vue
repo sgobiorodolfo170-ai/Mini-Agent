@@ -30,9 +30,15 @@ const sideTask = useSideTaskStore()
 const input = computed({
   get: () => composer.text,
   set: (value) => {
-    composer.text = value
+    composer.setText(value)
   }
 })
+// 输入框草稿按会话隔离：切换会话时暂存旧草稿、恢复目标会话自己的草稿
+watch(
+  () => chat.activeId,
+  (id) => composer.setActive(id),
+  { immediate: true }
+)
 const composerRef = ref(null)
 const search = ref('')
 const searchMode = ref('conversations')
@@ -241,6 +247,8 @@ async function send() {
   if (sending.value || chat.hasStreaming) return
   const content = input.value.trim()
   if (!content) return
+  // 记录发送目标会话：请求期间用户可能切走，失败回填不能写进别的会话草稿
+  const targetId = chat.activeId
   const imageAttachment = ui.pendingAttachment
   const imageData = imageAttachment && imageAttachment.dataUrl
   const sentTextAttachments = textAttachments.value
@@ -259,12 +267,17 @@ async function send() {
     scrollToBottom()
   } catch (e) {
     // 发送期间用户可能继续输入或从浏览器追加上下文，失败时不能覆盖新草稿。
-    composer.restoreSent(content)
+    composer.restoreSent(content, targetId)
     if (imageData && !ui.pendingAttachment) ui.pendingAttachment = imageAttachment
     if (sentTextAttachments.length) {
       textAttachments.value = [...sentTextAttachments, ...textAttachments.value]
     }
-    ui.toast('发送失败，内容已恢复到输入框', 'error')
+    ui.toast(
+      targetId && targetId !== chat.activeId
+        ? '发送失败，内容已恢复到原会话输入框'
+        : '发送失败，内容已恢复到输入框',
+      'error'
+    )
   } finally {
     sending.value = false
   }
@@ -322,7 +335,10 @@ async function removeConv(c) {
     impact: '该会话及其消息将从列表移除，当前版本暂不支持从界面恢复。',
     confirmText: '删除'
   })
-  if (ok) await chat.removeConv(c.id)
+  if (ok) {
+    await chat.removeConv(c.id)
+    composer.dropDraft(c.id)
+  }
 }
 
 // ---------- 项目分组：添加 / 展开 / 重命名 / 删除 / 组内新建 ----------
@@ -336,7 +352,7 @@ function toggleProject(id) {
 const showProjectDialog = ref(false)
 const projectName = ref('')
 const projectPath = ref('')
-const projectWorktree = ref(true)
+const projectWorktree = ref(false)
 const projectCreateIndex = ref(true)
 const projectAutoMerge = ref(true)
 const projectVerifyCommand = ref('')
@@ -345,7 +361,7 @@ const savingProject = ref(false)
 function openProjectDialog() {
   projectName.value = ''
   projectPath.value = ''
-  projectWorktree.value = true
+  projectWorktree.value = false
   projectCreateIndex.value = true
   projectAutoMerge.value = true
   projectVerifyCommand.value = ''
@@ -496,6 +512,32 @@ async function submitConflictStrategy() {
   }
 }
 
+// 项目级上下文预算：Agent 策略的一部分，不写进模型参数。
+const showBudgetDialog = ref(false)
+const budgetProjectId = ref(null)
+const budgetChars = ref('')
+const savingBudget = ref(false)
+function openBudgetDialog(p) {
+  budgetProjectId.value = p.id
+  budgetChars.value = p.contextBudgetChars || ''
+  showBudgetDialog.value = true
+}
+async function submitContextBudget() {
+  if (!budgetProjectId.value || savingBudget.value) return
+  savingBudget.value = true
+  try {
+    await projects.update(budgetProjectId.value, {
+      contextBudgetChars: Number(budgetChars.value) || null
+    })
+    showBudgetDialog.value = false
+    ui.toast('上下文预算已更新', 'success')
+  } catch (e) {
+    ui.toast('保存上下文预算失败：' + String((e && e.message) || e), 'error')
+  } finally {
+    savingBudget.value = false
+  }
+}
+
 // 项目标题行「…」菜单：置顶 / 删除
 function projectMenuItems(p) {
   return [
@@ -520,6 +562,14 @@ function projectMenuItems(p) {
       label: p.workspaceVerifyCommand ? '修改合并验收命令' : '设置合并验收命令',
       icon: 'edit',
       onSelect: () => openVerifyDialog(p)
+    },
+    {
+      id: 'contextBudget',
+      label: p.contextBudgetChars
+        ? `上下文预算：${Number(p.contextBudgetChars).toLocaleString('zh-CN')}`
+        : '设置上下文预算',
+      icon: 'sliders',
+      onSelect: () => openBudgetDialog(p)
     },
     {
       id: 'conflict',
@@ -693,14 +743,36 @@ function selectModel({ providerId, modelId }) {
   chat.updateConv(conv.value.id, patch)
 }
 
-// 上下文占用：分母与 gateway 一致（当前生效模型的 maxChars 参数，未配置时 12000）
+// 上下文占用：上限与模型参数里的「上下文窗口」保持一致（tokens × 字符/token），
+// 未配置时回退普通对话策略 maxChars，最后 12000。
 const activeModelParams = computed(() => {
   const list = (activeProvider.value && activeProvider.value.models) || []
   return list.find((m) => m.id === activeModelId.value) || {}
 })
+const chatContextLimit = computed(() => {
+  const windowTokens = Number(activeModelParams.value.contextWindow)
+  const ratio = Number(activeModelParams.value.charsPerToken) || 2
+  if (windowTokens > 0) return Math.floor(windowTokens * ratio)
+  const policy = Number(settings.settings.chatSampling && settings.settings.chatSampling.maxChars)
+  if (Number.isFinite(policy) && policy > 0) return policy
+  return 12000
+})
 const contextUsage = computed(() => {
-  const limit = Number(activeModelParams.value.maxChars) || 12000
+  const limit = chatContextLimit.value
   if (!limit) return null
+  // 优先展示主进程记录的真实请求构成（系统提示/工具/知识库/工具调用等）；
+  // 尚未发送过消息时退化为当前消息的字数统计。
+  const recorded = chat.activeId ? chat.contextUsage[chat.activeId] : null
+  if (recorded && Array.isArray(recorded.rows) && recorded.rows.length) {
+    const used = Number(recorded.usedChars) || 0
+    return {
+      value: Math.min(1, used / limit),
+      label: `${used} / ${limit} 字符`,
+      used,
+      limit,
+      rows: recorded.rows
+    }
+  }
   const userChars = chat.messages.reduce(
     (n, m) => n + (m.role === 'user' && m.content ? m.content.length : 0),
     0
@@ -719,7 +791,7 @@ const contextUsage = computed(() => {
     rows: [
       { id: 'user', label: '用户消息', chars: userChars },
       { id: 'assistant', label: '助手回复', chars: assistantChars }
-    ]
+    ].filter((row) => row.chars > 0)
   }
 })
 
@@ -1730,6 +1802,39 @@ function startBrowserResize(e) {
           @click="submitVerifyCommand"
         >
           {{ savingVerify ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </UiDialog>
+
+    <UiDialog :open="showBudgetDialog" title="上下文预算" @close="showBudgetDialog = false">
+      <div class="space-y-3">
+        <label class="block">
+          <span class="field-label">历史消息预算（字符，可选）</span>
+          <input
+            v-model="budgetChars"
+            data-testid="project-context-budget-edit"
+            type="number"
+            min="2000"
+            max="10000000"
+            placeholder="留空：使用 Agent 全局策略或模型窗口"
+            class="field-input"
+            @keydown.enter="submitContextBudget"
+          />
+          <p class="field-help mt-1">
+            只影响本项目会话的 Agent
+            运行：预算越大，能保留的历史越多，成本和延迟也越高。模型参数页不再保存该值。
+          </p>
+        </label>
+      </div>
+      <template #footer>
+        <button class="btn-secondary text-sm" @click="showBudgetDialog = false">取消</button>
+        <button
+          class="btn-primary text-sm"
+          data-testid="project-context-budget-save"
+          :disabled="savingBudget"
+          @click="submitContextBudget"
+        >
+          {{ savingBudget ? '保存中…' : '保存' }}
         </button>
       </template>
     </UiDialog>

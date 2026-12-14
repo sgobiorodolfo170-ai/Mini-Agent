@@ -13,6 +13,8 @@ export const useChatStore = defineStore('chat', {
     // 搜索筛选与完整会话数据分开存放：activeConv 始终从完整列表取值（F03）
     filterQuery: '',
     filterIds: [],
+    // 每个会话最近一次模型请求的上下文明细（系统提示/工具/知识库/消息等）
+    contextUsage: {},
     messageSearch: {
       query: '',
       results: [],
@@ -89,6 +91,9 @@ export const useChatStore = defineStore('chat', {
     async select(id) {
       this.activeId = id
       this.messages = await window.api.conversations.messages(id)
+      // 重启后从消息 meta 恢复最近一次请求的上下文明细（运行中的实时值由 context 事件更新）
+      const saved = [...this.messages].reverse().find((m) => m && m.meta && m.meta.contextUsage)
+      if (saved) this.contextUsage[id] = saved.meta.contextUsage
       // 会话级权限记忆：切回会话恢复上次的权限级别；未识别取值按 confirm 处理（不放大）
       const conv = this.conversations.find((c) => c.id === id)
       const p = conv && conv.permission
@@ -126,6 +131,7 @@ export const useChatStore = defineStore('chat', {
     async removeConv(id) {
       await window.api.conversations.remove(id)
       this.conversations = this.conversations.filter((c) => c.id !== id)
+      delete this.contextUsage[id]
       if (this.activeId === id) {
         this.activeId = null
         this.messages = []
@@ -153,8 +159,9 @@ export const useChatStore = defineStore('chat', {
     stop(msgId) {
       return window.api.chat.stop(msgId)
     },
-    regenerate() {
+    async regenerate() {
       if (!this.activeId) return
+      const id = this.activeId
       // 后端会软删最后一条 assistant；本地同步移除，避免旧回复残留
       for (let i = this.messages.length - 1; i >= 0; i--) {
         if (this.messages[i].role === 'assistant') {
@@ -162,12 +169,17 @@ export const useChatStore = defineStore('chat', {
           break
         }
       }
-      return window.api.chat.regenerate(this.activeId)
+      const r = await window.api.chat.regenerate(id)
+      // Agent 轮次会整轮重建（旧用户消息也被软删），从库里重新取，避免本地残留重复
+      if (r && r.runId) await this.select(id)
+      return r
     },
-    editResend(msgId, content) {
+    async editResend(msgId, content) {
       const idx = this.messages.findIndex((x) => x.id === msgId)
       if (idx >= 0) this.messages = this.messages.slice(0, idx + 1)
-      return window.api.chat.editResend({ msgId, content })
+      const r = await window.api.chat.editResend({ msgId, content })
+      if (r && r.runId && this.activeId) await this.select(this.activeId)
+      return r
     },
     async deleteMessage(msgId) {
       await window.api.chat.deleteMessage(msgId)
@@ -185,6 +197,17 @@ export const useChatStore = defineStore('chat', {
       // 事件按会话分流：broadcast 会推给所有窗口，非当前会话的高频事件
       // （尤其逐 token 的 delta）必须在入口丢弃，否则每个 token 都要拉一次会话列表。
       const evConv = ev.conversationId || null
+      // 上下文明细按会话缓存：切走再切回仍显示该会话最近一次请求的构成
+      if (ev.type === 'context') {
+        if (evConv && Array.isArray(ev.rows)) {
+          this.contextUsage[evConv] = {
+            limitChars: ev.limitChars,
+            usedChars: ev.usedChars,
+            rows: ev.rows
+          }
+        }
+        return
+      }
       if (ev.type === 'snapshot') {
         if (evConv === this.activeId) {
           for (const m of ev.messages || []) this.upsert(m)
@@ -216,7 +239,10 @@ export const useChatStore = defineStore('chat', {
       } else if (ev.type === 'done') {
         m.content = ev.content
         m.status = ev.status || 'done'
-        if (ev.meta) m.meta = ev.meta
+        if (ev.meta) {
+          m.meta = ev.meta
+          if (ev.meta.contextUsage && evConv) this.contextUsage[evConv] = ev.meta.contextUsage
+        }
       } else if (ev.type === 'stopped') {
         m.status = ev.status || 'stopped'
         if (typeof ev.content === 'string') m.content = ev.content

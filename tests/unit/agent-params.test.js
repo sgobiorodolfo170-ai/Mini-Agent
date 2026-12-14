@@ -20,12 +20,22 @@ describe('resolveAgentParams 全局采样设置生效', () => {
     expect(p.keepTurns).toBe(35)
   })
 
-  it('未设置全局采样时回退到模型参数', () => {
+  it('未设置全局采样时回退到模型参数（历史消息预算除外）', () => {
     const p = resolveAgentParams({}, { contextPolicy: '{}' }, provider, 'm1')
     expect(p.temperature).toBe(0.4)
     expect(p.topP).toBe(0.6)
     expect(p.maxTokens).toBe(512)
-    expect(p.maxChars).toBe(9000)
+    // maxChars 是 Agent/项目策略，不是模型固有参数：模型上的旧值不生效。
+    expect(p.maxChars).toBeUndefined()
+  })
+
+  it('历史消息预算只来自全局或旧会话策略', () => {
+    expect(
+      resolveAgentParams({ chatSampling: { maxChars: 120000 } }, null, provider, 'm1').maxChars
+    ).toBe(120000)
+    expect(
+      resolveAgentParams({}, { contextPolicy: '{"maxChars":32000}' }, provider, 'm1').maxChars
+    ).toBe(32000)
   })
 
   it('旧会话 contextPolicy 仍可回放，但优先级低于全局设置', () => {
@@ -41,6 +51,6 @@ describe('resolveAgentParams 全局采样设置生效', () => {
     const p = resolveAgentParams(settings, null, provider, 'm1')
     expect(p.temperature).toBe(0.4)
     expect(p.topP).toBe(0.6)
-    expect(p.maxChars).toBe(9000)
+    expect(p.maxChars).toBeUndefined()
   })
 })
