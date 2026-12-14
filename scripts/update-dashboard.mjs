@@ -991,10 +991,18 @@ const RISKS = [
 
 /* —— 版本记录（标签日期动态取自 git，说明手工维护） —— */
 const VERSION_DESC = {
-  'v0.1.3': {
+  'v0.1.5': {
     status: '待发布',
-    desc: '供应商配置重构 + 自动更新发布链路接入；质量基线 1275 单测 / 114 文件；需手动安装，之后版本可应用内更新',
+    desc: '上下文预算策略化与继续对话、会话草稿与上下文明细、内置浏览器与执行记录分区联动及启动自愈；质量基线 1343 单测 / 124 文件',
     cur: true
+  },
+  'v0.1.4': {
+    status: '已发布',
+    desc: '正式版：可从应用内检查、下载并重启安装；供应商配置重构与更新链路接入后的首个可自动更新版本'
+  },
+  'v0.1.3': {
+    status: '已发布',
+    desc: '供应商配置重构 + 自动更新发布链路接入；质量基线 1275 单测 / 114 文件；需手动安装，之后版本可应用内更新'
   },
   'v0.1.2': {
     status: '已发布',
@@ -1081,7 +1089,7 @@ function renderHero(o) {
 function renderOverview(o) {
   const kpis = [
     { k: '当前版本（package.json）', v: 'v' + o.version, s: 'package.json · 生成时读取' },
-    { k: '最近发布', v: 'v0.1.2', s: 'git tag · 2026-11-29 · GitHub Release 预发布' },
+    { k: '最近发布', v: 'v0.1.4', s: 'git tag · 2026-12-13 · GitHub Release 正式版' },
     {
       k: '里程碑进度',
       v: o.doneM + ' / ' + o.totalM,
@@ -1109,10 +1117,10 @@ function renderOverview(o) {
   )
   const stage = card(
     '当前阶段',
-    `<p><b>Dev v0.1.3（待发布）</b>：四级权限模型、命令沙箱（专用账号 + 联网档）、目录授权与远程对齐已落地；自动更新（electron-updater + GitHub Releases）已接入——v0.1.3 本身需手动安装，之后版本可在应用内下载并重启安装。</p>
+    `<p><b>Dev v0.1.5（待发布）</b>：上下文预算策略化与继续对话、会话草稿与上下文明细、内置浏览器与执行记录分区联动及启动自愈已落地；自动更新（electron-updater + GitHub Releases）持续可用——v0.1.3 需手动安装，v0.1.4 起可在应用内检查、下载并重启安装。</p>
      <p>质量基线：${esc(o.baseline.tests)} 单测 / ${esc(o.baseline.files)} 文件全过、mock E2E 覆盖更新入口、lint 0。git 状态：${esc(o.branchNote)}。</p>`,
     'README.md · git status',
-    '2026-12-08'
+    '2026-12-14'
   )
   return sec(
     'overview',
@@ -1387,9 +1395,9 @@ function renderRisks() {
 }
 
 function renderVersions(o) {
-  const cur = VERSION_DESC['v0.1.3']
+  const cur = VERSION_DESC['v0.1.5']
   const rows = [
-    `<tr><td><b>v0.1.3</b> ${badge('package.json 当前版本', 'info')}</td><td>2026-12-08</td><td>${badge(cur.status, 'b-warn')}</td><td>${esc(cur.desc)}</td><td>package.json · git 7f98bba · README</td></tr>`
+    `<tr><td><b>v0.1.5</b> ${badge('package.json 当前版本', 'info')}</td><td>2026-12-14</td><td>${badge(cur.status, 'b-warn')}</td><td>${esc(cur.desc)}</td><td>package.json · README</td></tr>`
   ]
   for (const t of o.tags) {
     const d = VERSION_DESC[t.tag]
