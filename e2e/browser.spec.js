@@ -1180,12 +1180,15 @@ describe('聊天右侧内置浏览器侧栏', () => {
     await win.getByTestId('agent-runs-list-toggle').click()
     await win.getByRole('complementary', { name: '执行记录' }).waitFor()
 
-    // 列表与详情之间可拖动调宽（列表宽度使用 220–320 的全局偏好）
+    // 列表与详情之间可拖动调宽（使用独立的执行记录列表宽度，不联动会话展示区）
     const listWidth = () =>
       win
         .getByRole('complementary', { name: '执行记录' })
         .evaluate((el) => Math.round(el.getBoundingClientRect().width))
+    const chatWidth = () =>
+      win.getByTestId('chat-main').evaluate((el) => Math.round(el.getBoundingClientRect().width))
     const listBefore = await listWidth()
+    const chatBefore = await chatWidth()
     const divider = win.getByTestId('runs-list-divider')
     const dividerBox = await divider.boundingBox()
     const dx = dividerBox.x + dividerBox.width / 2
@@ -1195,6 +1198,7 @@ describe('聊天右侧内置浏览器侧栏', () => {
     await win.mouse.move(dx + 40, dy, { steps: 6 })
     await win.mouse.up()
     await waitFor(async () => (await listWidth()) >= listBefore + 30)
+    expect(Math.abs((await chatWidth()) - chatBefore)).toBeLessThanOrEqual(1)
 
     const state = await win.evaluate(() => window.api.browser.state())
     const tab = state.tabs.find((item) => item.id === state.activeTabId)

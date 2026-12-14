@@ -14,16 +14,16 @@ const expandedResult = ref({})
 const orderedCalls = computed(() => [...agent.calls].reverse())
 // 左列表折叠：折叠后详情卡铺满浏览器区左侧
 const listCollapsed = ref(false)
-// 左列表与详情之间的拖动调宽（复用全局列表宽度偏好 220–320px）
+// 左列表与详情之间的拖动调宽（使用独立的执行记录列表宽度，避免联动会话展示区）
 let stopListResize = null
 function startListResize(e) {
   if (e.button !== undefined && e.button !== 0) return
   e.preventDefault()
   if (stopListResize) stopListResize()
   const startX = e.clientX
-  const startW = ui.chatListWidth
+  const startW = ui.runsListWidth
   const move = (ev) => {
-    ui.setChatListWidth(startW + ev.clientX - startX)
+    ui.setRunsListWidth(startW + ev.clientX - startX)
   }
   const up = () => {
     window.removeEventListener('mousemove', move)
@@ -37,7 +37,7 @@ function startListResize(e) {
   window.addEventListener('blur', up)
 }
 function resizeListBy(delta) {
-  ui.setChatListWidth(ui.chatListWidth + delta)
+  ui.setRunsListWidth(ui.runsListWidth + delta)
 }
 onBeforeUnmount(() => {
   if (stopListResize) stopListResize()
@@ -279,7 +279,7 @@ async function copyResult(c) {
     <aside
       v-if="!listCollapsed"
       class="shrink-0 flex flex-col bg-panel"
-      :style="{ width: ui.chatListWidth + 'px' }"
+      :style="{ width: ui.runsListWidth + 'px' }"
       aria-label="执行记录"
     >
       <div
@@ -347,14 +347,14 @@ async function copyResult(c) {
       aria-label="调整执行记录列表与详情宽度"
       aria-valuemin="220"
       aria-valuemax="320"
-      :aria-valuenow="ui.chatListWidth"
+      :aria-valuenow="ui.runsListWidth"
       data-testid="runs-list-divider"
       title="左右拖动调整列表与详情宽度"
       @mousedown="startListResize"
       @keydown.left.prevent="resizeListBy(-16)"
       @keydown.right.prevent="resizeListBy(16)"
-      @keydown.home.prevent="ui.setChatListWidth(220)"
-      @keydown.end.prevent="ui.setChatListWidth(320)"
+      @keydown.home.prevent="ui.setRunsListWidth(220)"
+      @keydown.end.prevent="ui.setRunsListWidth(320)"
     />
 
     <section

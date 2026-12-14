@@ -217,4 +217,17 @@ describe('ui store 会话布局偏好与确认（F01/F04/F22）', () => {
     expect(s.browserPanelOpen).toBe(true)
     expect(window.api.settings.set).toHaveBeenCalledWith('browserPanelOpen', true)
   })
+
+  it('执行记录列表宽度独立于会话列表，避免拖动时联动会话展示区', async () => {
+    window.api.settings.get.mockImplementation(async (k) => ({ runsListWidth: 300 })[k] ?? null)
+    const s = useUiStore()
+    await s.init()
+    expect(s.runsListWidth).toBe(300)
+    expect(s.chatListWidth).toBe(240)
+    s.setRunsListWidth(999)
+    expect(s.runsListWidth).toBe(320)
+    expect(s.chatListWidth).toBe(240)
+    expect(window.api.settings.set).toHaveBeenCalledWith('runsListWidth', 320)
+    expect(window.api.settings.set).not.toHaveBeenCalledWith('chatListWidth', expect.anything())
+  })
 })

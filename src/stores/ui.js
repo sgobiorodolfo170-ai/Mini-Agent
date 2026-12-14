@@ -29,6 +29,8 @@ export const useUiStore = defineStore('ui', {
     pendingAttachment: null,
     chatListVisible: true,
     chatListWidth: 240,
+    // 执行记录页左列表宽度：与会话列表分开，拖动时不能影响会话展示区宽度
+    runsListWidth: 240,
     browserPanelOpen: false,
     browserPanelWidth: 480,
     confirmState: null, // { title, message, impact, confirmText, danger, _resolve }
@@ -42,14 +44,17 @@ export const useUiStore = defineStore('ui', {
     async init() {
       const t = await window.api.settings.get('theme')
       this.theme = t || 'dark'
-      const [listVisible, listWidth, browserPanelOpen, browserPanelWidth] = await Promise.all([
-        window.api.settings.get('chatListVisible'),
-        window.api.settings.get('chatListWidth'),
-        window.api.settings.get('browserPanelOpen'),
-        window.api.settings.get('browserPanelWidth')
-      ])
+      const [listVisible, listWidth, runsListWidth, browserPanelOpen, browserPanelWidth] =
+        await Promise.all([
+          window.api.settings.get('chatListVisible'),
+          window.api.settings.get('chatListWidth'),
+          window.api.settings.get('runsListWidth'),
+          window.api.settings.get('browserPanelOpen'),
+          window.api.settings.get('browserPanelWidth')
+        ])
       this.chatListVisible = listVisible !== false
       this.chatListWidth = clampListWidth(listWidth)
+      this.runsListWidth = clampListWidth(runsListWidth)
       this.browserPanelOpen = browserPanelOpen === true
       this.browserPanelWidth = clampBrowserPanelWidth(browserPanelWidth)
       applyTheme(this.theme)
@@ -81,6 +86,10 @@ export const useUiStore = defineStore('ui', {
     setChatListWidth(w) {
       this.chatListWidth = clampListWidth(w)
       window.api.settings.set('chatListWidth', this.chatListWidth)
+    },
+    setRunsListWidth(w) {
+      this.runsListWidth = clampListWidth(w)
+      window.api.settings.set('runsListWidth', this.runsListWidth)
     },
     toggleBrowserPanel() {
       this.browserPanelOpen = !this.browserPanelOpen
