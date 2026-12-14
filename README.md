@@ -3,9 +3,9 @@
 Windows 桌面个人 AI 助理（自用）：主窗口多会话对话 · 多 Key 管理 · 托盘/快捷唤起 · 划词 · 截屏问 AI · 本地知识库（RAG，支持本地离线嵌入） · 内置多标签浏览器与 Agent 接管 · Agent 工具调用、自动编排计划确认、任务依赖图、Worktree 隔离与断点恢复 · 手机远程访问与审批（权限四档对齐）。
 
 - **技术栈**：Electron + Vue 3 + Vite + Pinia + Tailwind；主进程 Node.js，存储 SQLite（node:sqlite 内置模块），知识库向量检索 faiss-node（本地嵌入走 onnxruntime-node + BGE 中文模型，可一键下载；远程嵌入走 OpenAI 兼容 /embeddings），Key 用 safeStorage（DPAPI）加密。
-- **当前阶段**：Dev v0.1.3（待发布）：四级权限模型、命令沙箱（专用账号 + 域名白名单联网档 + MCP 同管道）、目录授权与远程对齐已落地；自动更新（electron-updater + GitHub Releases）已接入，v0.1.3 本身需手动安装，之后版本可在应用内下载并重启安装。质量基线：1278 单测 / 118 文件全过、mock E2E 覆盖更新入口、lint 0。
+- **当前阶段**：Dev v0.1.5：上下文预算策略化与继续对话、会话草稿与上下文明细、内置浏览器与执行记录分区联动及启动自愈已落地；自动更新（electron-updater + GitHub Releases）持续可用，v0.1.3 需手动安装，v0.1.4 起可在应用内检查、下载并重启安装。质量基线：1343 单测 / 124 文件全过、mock E2E 覆盖更新入口、lint 0。
 - **版号规则**：`v0.1.0` 是首个 Dev 发布基线；后续 Dev 小版本从 `0.1.1`、`0.1.2` 继续递增。此前的 `1.x` 仅作为内部迭代历史，不再作为当前发布版号。
-- **安装包**：GitHub Releases [`v0.1.2`](https://github.com/sgobiorodolfo170-ai/Mini-Agent/releases/tag/v0.1.2)（Dev 预发布，未签名）。电脑操作（UIA）需要 .NET 10 Windows Desktop Runtime。
+- **安装包**：GitHub Releases [`v0.1.5`](https://github.com/sgobiorodolfo170-ai/Mini-Agent/releases/tag/v0.1.5)（Dev 正式版，未签名）。电脑操作（UIA）需要 .NET 10 Windows Desktop Runtime。
 
 ## 文档索引
 
