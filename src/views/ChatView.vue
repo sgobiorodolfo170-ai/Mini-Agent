@@ -1303,7 +1303,7 @@ function startBrowserResize(e) {
                       aria-label="在此项目新建会话"
                       @click.stop="createInProject(g.project)"
                     >
-                      <UiIcon name="plus" :size="14" />
+                      <UiIcon name="chatPlus" :size="16" />
                     </button>
                   </span>
                 </template>

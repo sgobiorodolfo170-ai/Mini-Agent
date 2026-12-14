@@ -84,7 +84,7 @@ onBeforeUnmount(() => {
     <button
       ref="btnEl"
       type="button"
-      class="icon-btn-sm !w-6 !h-6"
+      class="icon-btn-sm !w-7 !h-7 text-ink-primary"
       :class="
         open ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
       "
@@ -95,7 +95,7 @@ onBeforeUnmount(() => {
       @click.stop="toggle"
       @keydown.stop
     >
-      <UiIcon name="more" :size="14" />
+      <UiIcon name="more" :size="18" :stroke-width="2.6" />
     </button>
     <Teleport to="body">
       <div

@@ -4,11 +4,14 @@ import { computed } from 'vue'
 // 统一线性图标（方案 §1：常规 20px、线宽 1.75px；行内 16px），替换 emoji 功能图标（F21）
 const props = defineProps({
   name: { type: String, required: true },
-  size: { type: [Number, String], default: 20 }
+  size: { type: [Number, String], default: 20 },
+  // 行内小图标可加粗（如「…」在 14px 下线宽 1.75 只剩约 1px，几乎看不清）
+  strokeWidth: { type: [Number, String], default: 1.75 }
 })
 
 const paths = {
   chat: 'M21 12a8 8 0 0 1-8 8H4l2.5-2.7A8 8 0 1 1 21 12Z',
+  chatPlus: 'M21 12a8 8 0 0 1-8 8H4l2.5-2.7A8 8 0 1 1 21 12Z M9 12h6 M12 9v6',
   kb: 'M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5V5.5Z M4 18.5A2.5 2.5 0 0 1 6.5 16H20',
   agent:
     'M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3Z M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z',
@@ -79,7 +82,7 @@ const d = computed(() => paths[props.name] || '')
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    stroke-width="1.75"
+    :stroke-width="strokeWidth"
     stroke-linecap="round"
     stroke-linejoin="round"
     aria-hidden="true"
