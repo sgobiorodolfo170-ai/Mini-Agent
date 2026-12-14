@@ -992,7 +992,7 @@ const RISKS = [
 /* —— 版本记录（标签日期动态取自 git，说明手工维护） —— */
 const VERSION_DESC = {
   'v0.1.5': {
-    status: '待发布',
+    status: '已发布',
     desc: '上下文预算策略化与继续对话、会话草稿与上下文明细、内置浏览器与执行记录分区联动及启动自愈；质量基线 1343 单测 / 124 文件',
     cur: true
   },
@@ -1089,7 +1089,7 @@ function renderHero(o) {
 function renderOverview(o) {
   const kpis = [
     { k: '当前版本（package.json）', v: 'v' + o.version, s: 'package.json · 生成时读取' },
-    { k: '最近发布', v: 'v0.1.4', s: 'git tag · 2026-12-13 · GitHub Release 正式版' },
+    { k: '最近发布', v: 'v0.1.5', s: 'git tag · 2026-12-14 · GitHub Release 正式版' },
     {
       k: '里程碑进度',
       v: o.doneM + ' / ' + o.totalM,
@@ -1397,9 +1397,10 @@ function renderRisks() {
 function renderVersions(o) {
   const cur = VERSION_DESC['v0.1.5']
   const rows = [
-    `<tr><td><b>v0.1.5</b> ${badge('package.json 当前版本', 'info')}</td><td>2026-12-14</td><td>${badge(cur.status, 'b-warn')}</td><td>${esc(cur.desc)}</td><td>package.json · README</td></tr>`
+    `<tr><td><b>v0.1.5</b> ${badge('package.json 当前版本', 'info')}</td><td>2026-12-14</td><td>${badge(cur.status, 'ok')}</td><td>${esc(cur.desc)}</td><td>package.json · README</td></tr>`
   ]
   for (const t of o.tags) {
+    if (t.tag === 'v' + o.version) continue
     const d = VERSION_DESC[t.tag]
     if (!d) continue
     const cls = d.status === '已发布' ? 'b-ok' : 'b-mute'
