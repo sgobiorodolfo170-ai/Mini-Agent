@@ -305,6 +305,7 @@ function install() {
       conversation_id: 'conv-plan',
       conversationId: 'conv-plan',
       conversationTitle: '产品需求讨论',
+      projectName: 'Mini Agent 开发',
       goal: '梳理登录模块的改造点并给出改动清单',
       status: 'done',
       max_steps: 15,
@@ -982,6 +983,9 @@ function install() {
           conversation_id: conversationId,
           conversationId,
           conversationTitle: conv.title,
+          projectName: conv.projectId
+            ? (projects.find((p) => p.id === conv.projectId)?.name ?? null)
+            : null,
           goal,
           status: 'running',
           max_steps: settings.agentMaxSteps || 15,
@@ -1406,7 +1410,13 @@ function install() {
       let bTabs = []
       let bActive = null
       let bAttached = null
-      const INTERNAL_TITLES = { files: '工作区文件', terminal: '终端', side: '临时会话' }
+      const INTERNAL_TITLES = {
+        files: '工作区文件',
+        canvas: '设计画布',
+        terminal: '终端',
+        side: '临时会话',
+        runs: '工具执行记录'
+      }
       const bState = () => ({
         enabled: bEnabled,
         tabs: bTabs.map((t) => ({ ...t, bounds: null, devToolsOpened: false })),

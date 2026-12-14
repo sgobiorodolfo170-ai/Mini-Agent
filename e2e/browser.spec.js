@@ -1112,4 +1112,161 @@ describe('聊天右侧内置浏览器侧栏', () => {
     })
     expect(unexpectedErrors(consoleErrors)).toEqual([])
   })
+
+  it('opens tool execution records from the launch page inside the browser area', async () => {
+    const { win, consoleErrors } = ctx
+    await win.bringToFront()
+    await win.getByTestId('nav-chat').click()
+    // 左侧导航不再提供「执行」入口，执行记录只从浏览器区启动页进入
+    expect(await win.getByTestId('nav-agent').count()).toBe(0)
+    await win.getByTestId('chat-browser-panel-toggle').click()
+    await win.getByTestId('chat-browser-panel').waitFor()
+    await win.getByTestId('browser-new-tab').click()
+    await win.getByTestId('browser-launch-page').waitFor()
+
+    const runsCard = win.getByTestId('browser-quick-runs')
+    const standaloneCard = win.getByTestId('browser-quick-standalone')
+    await runsCard.waitFor()
+    const runsBox = await runsCard.boundingBox()
+    const standaloneBox = await standaloneCard.boundingBox()
+    expect(runsBox.y).toBeLessThan(standaloneBox.y)
+
+    await runsCard.click()
+    await win.getByTestId('browser-internal-page').waitFor()
+    await win.getByRole('complementary', { name: '执行记录' }).waitFor()
+    // 详情卡贴住标签栏下沿/页面右沿/页面底沿，左列表也顶到页面底部（无留白条）
+    const geometry = await win.evaluate(() => {
+      const rect = (el) => {
+        const b = el.getBoundingClientRect()
+        return { top: b.top, bottom: b.bottom, right: b.right }
+      }
+      const page = document.querySelector('[data-testid="browser-internal-page"]')
+      return {
+        panel: rect(document.querySelector('[data-testid="chat-browser-panel"]')),
+        page: rect(page),
+        list: rect(page.querySelector('aside[aria-label="执行记录"]')),
+        card: rect(page.querySelector('section.chat-surface'))
+      }
+    })
+    expect(Math.abs(geometry.page.bottom - geometry.panel.bottom)).toBeLessThanOrEqual(1)
+    expect(Math.abs(geometry.list.bottom - geometry.page.bottom)).toBeLessThanOrEqual(1)
+    expect(Math.abs(geometry.card.top - geometry.page.top)).toBeLessThanOrEqual(1)
+    expect(Math.abs(geometry.card.bottom - geometry.page.bottom)).toBeLessThanOrEqual(1)
+    expect(Math.abs(geometry.card.right - geometry.page.right)).toBeLessThanOrEqual(1)
+
+    // 右上角取消圆角；左上角按钮可折叠/展开左列表，折叠时卡片贴住页面左沿且左上角也取消圆角
+    const cardCorner = () =>
+      win.evaluate(() => {
+        const page = document.querySelector('[data-testid="browser-internal-page"]')
+        const card = page.querySelector('section.chat-surface')
+        const style = getComputedStyle(card)
+        const box = card.getBoundingClientRect()
+        return {
+          tl: style.borderTopLeftRadius,
+          tr: style.borderTopRightRadius,
+          left: box.left,
+          pageLeft: page.getBoundingClientRect().left
+        }
+      })
+    expect((await cardCorner()).tr).toBe('0px')
+    expect((await cardCorner()).tl).toBe('22px')
+    await win.getByTestId('agent-runs-list-toggle').click()
+    await waitFor(
+      async () => (await win.getByRole('complementary', { name: '执行记录' }).count()) === 0
+    )
+    const collapsed = await cardCorner()
+    expect(collapsed.tl).toBe('0px')
+    expect(Math.abs(collapsed.left - collapsed.pageLeft)).toBeLessThanOrEqual(1)
+    await win.getByTestId('agent-runs-list-toggle').click()
+    await win.getByRole('complementary', { name: '执行记录' }).waitFor()
+
+    // 列表与详情之间可拖动调宽（列表宽度使用 220–320 的全局偏好）
+    const listWidth = () =>
+      win
+        .getByRole('complementary', { name: '执行记录' })
+        .evaluate((el) => Math.round(el.getBoundingClientRect().width))
+    const listBefore = await listWidth()
+    const divider = win.getByTestId('runs-list-divider')
+    const dividerBox = await divider.boundingBox()
+    const dx = dividerBox.x + dividerBox.width / 2
+    const dy = dividerBox.y + dividerBox.height / 2
+    await win.mouse.move(dx, dy)
+    await win.mouse.down()
+    await win.mouse.move(dx + 40, dy, { steps: 6 })
+    await win.mouse.up()
+    await waitFor(async () => (await listWidth()) >= listBefore + 30)
+
+    const state = await win.evaluate(() => window.api.browser.state())
+    const tab = state.tabs.find((item) => item.id === state.activeTabId)
+    expect(tab.internal).toBe('runs')
+    expect(tab.title).toBe('工具执行记录')
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+  })
+
+  it('keeps chat at least 360 and lets it grow past 720 when the browser panel narrows', async () => {
+    const { electronApp, win, consoleErrors } = ctx
+    await win.bringToFront()
+    await win.getByTestId('nav-chat').click()
+
+    const panelWidth = () =>
+      win
+        .getByTestId('chat-browser-panel')
+        .evaluate((el) => Math.round(el.getBoundingClientRect().width))
+    const chatWidth = () =>
+      win.getByTestId('chat-main').evaluate((el) => Math.round(el.getBoundingClientRect().width))
+    const divider = win.getByTestId('chat-browser-divider')
+    const dragDivider = async (dx) => {
+      const box = await divider.boundingBox()
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await win.mouse.move(x, y)
+      await win.mouse.down()
+      await win.mouse.move(x + dx, y, { steps: 8 })
+      await win.mouse.up()
+    }
+
+    // 未展开时不再有 720 上限（默认窗口下会话卡宽于 720）
+    const closedChat = await chatWidth()
+    expect(closedChat).toBeGreaterThan(720)
+    await win.getByTestId('chat-browser-panel-toggle').click()
+    await win.getByTestId('chat-browser-panel').waitFor()
+    await win.getByTestId('browser-view').waitFor()
+
+    // 展开后会话区宽度不变
+    await waitFor(async () => Math.abs((await chatWidth()) - closedChat) <= 2)
+    // 等展开时的窗口调整保护窗口期过去，再验证手动缩放
+    await win.waitForTimeout(400)
+
+    // 主窗口小幅缩窄再恢复：宽度变化全部由浏览器区吸收，会话展示区宽度不变
+    const resizeMainWindow = (dw) =>
+      electronApp.evaluate(({ BrowserWindow }, delta) => {
+        const target = BrowserWindow.getAllWindows().find((item) =>
+          item.webContents.getURL().includes('entries/main-window')
+        )
+        const before = target.getBounds().width
+        target.setBounds({ ...target.getBounds(), width: before + delta })
+        return target.getBounds().width - before
+      }, dw)
+    const chatBefore = await chatWidth()
+    const panelBefore = await panelWidth()
+    const shrunk = await resizeMainWindow(-100)
+    await waitFor(async () => Math.abs((await panelWidth()) - (panelBefore + shrunk)) <= 2)
+    expect(Math.abs((await chatWidth()) - chatBefore)).toBeLessThanOrEqual(2)
+    const restored = await resizeMainWindow(-shrunk)
+    await waitFor(
+      async () => Math.abs((await panelWidth()) - (panelBefore + shrunk + restored)) <= 2
+    )
+    expect(Math.abs((await chatWidth()) - chatBefore)).toBeLessThanOrEqual(2)
+
+    // 向左拖到底：浏览器区变宽，会话区收窄到下限 360
+    await dragDivider(-600)
+    await waitFor(async () => Math.abs((await chatWidth()) - 360) <= 2)
+
+    // 向右拖到底：会话区不再受 720 上限约束，随浏览器区收窄继续变宽
+    await dragDivider(800)
+    await waitFor(async () => (await chatWidth()) > 900)
+    await waitFor(async () => Math.abs((await panelWidth()) - 360) <= 2)
+
+    expect(unexpectedErrors(consoleErrors)).toEqual([])
+  })
 })

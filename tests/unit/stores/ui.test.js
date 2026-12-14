@@ -182,7 +182,7 @@ describe('ui store 会话布局偏好与确认（F01/F04/F22）', () => {
     expect(window.api.settings.set).toHaveBeenCalledWith('chatListVisible', false)
   })
 
-  it('init 读取浏览器侧栏偏好，宽度夹取到 360–720', async () => {
+  it('init 读取浏览器侧栏偏好，宽度只夹取最小 360（上限由窗口决定）', async () => {
     window.api.settings.get.mockImplementation(
       async (k) =>
         ({
@@ -193,7 +193,7 @@ describe('ui store 会话布局偏好与确认（F01/F04/F22）', () => {
     const s = useUiStore()
     await s.init()
     expect(s.browserPanelOpen).toBe(true)
-    expect(s.browserPanelWidth).toBe(720)
+    expect(s.browserPanelWidth).toBe(999)
     s.setBrowserPanelWidth(100)
     expect(s.browserPanelWidth).toBe(360)
     expect(window.api.settings.set).toHaveBeenCalledWith('browserPanelWidth', 360)

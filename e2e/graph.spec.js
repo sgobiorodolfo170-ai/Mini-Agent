@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { closeApp, launchApp, setupProviderAndKey, unexpectedErrors } from './helpers'
+import {
+  closeApp,
+  launchApp,
+  openAgentRuns,
+  setupProviderAndKey,
+  unexpectedErrors
+} from './helpers'
 
 let ctx
 
@@ -89,9 +95,11 @@ describe('任务图可视化与重规划', () => {
           expect.objectContaining({ nodeKey: 'c', status: 'queued' })
         ]
       })
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win, { panelWidth: 820 })
     await win.getByTestId('agent-run').filter({ hasText: '动态节点验收' }).click()
     await win.getByTestId('task-graph-editor').waitFor()
+    await win.getByTestId('task-graph-fit-view').click()
+    await win.waitForTimeout(300)
     await win.getByTestId('task-graph-add-node').click()
     await win.getByTestId('task-graph-new-key').fill('d')
     await win.getByTestId('task-graph-new-goal').fill('动态节点D')
@@ -178,7 +186,7 @@ describe('任务图可视化与重规划', () => {
         ]
       })
 
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win, { panelWidth: 820 })
     await win.getByTestId('agent-run').filter({ hasText: '任务图验收' }).click()
     await win.getByTestId('run-graph-panel').waitFor()
     const initialGraph = await win.evaluate((runId) => window.api.agent.graph(runId), started.runId)
@@ -189,6 +197,8 @@ describe('任务图可视化与重规划', () => {
     const canvasNodeB = win.getByTestId(`task-graph-node-${nodeB.runId}`)
     const canvasNodeC = win.getByTestId(`task-graph-node-${nodeC.runId}`)
     await win.getByTestId('task-graph-editor').waitFor()
+    await win.getByTestId('task-graph-fit-view').click()
+    await win.waitForTimeout(300)
     await canvasNodeA.waitFor()
     await canvasNodeB.waitFor()
     await canvasNodeC.waitFor()

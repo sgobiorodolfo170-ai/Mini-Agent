@@ -3,7 +3,193 @@ const path = require('path')
 
 const { RUN_SCHEMA, recoverRuns } = require('./run-storage')
 const { LEGACY_PERMISSION_MODES } = require('../main/agent/permission')
-const SCHEMA_VERSION = 27
+const SCHEMA_VERSION = 28
+
+// 任务图 / 集群计划 / 检查点表。v19 曾把这组建表语句追加进已发布的 v10 迁移块，
+// 已经升到 v10+ 的旧库会整块跳过（user_version 正常但表不存在），
+// v28 再幂等执行一次补齐，供旧库修复。
+const CLUSTER_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS run_graphs (
+  id TEXT PRIMARY KEY,
+  parent_run_id TEXT,
+  conversation_id TEXT,
+  status TEXT NOT NULL DEFAULT 'running',
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS run_dependencies (
+  run_id TEXT NOT NULL,
+  depends_on_run_id TEXT NOT NULL,
+  PRIMARY KEY (run_id, depends_on_run_id)
+);
+CREATE TABLE IF NOT EXISTS cluster_plans (
+  id TEXT PRIMARY KEY,
+  parent_run_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  spec_json TEXT NOT NULL,
+  etag TEXT NOT NULL,
+  request_key TEXT,
+  created_at INTEGER NOT NULL,
+  confirmed_at INTEGER,
+  graph_id TEXT,
+  UNIQUE(parent_run_id, request_key)
+);
+CREATE TABLE IF NOT EXISTS run_checkpoints (
+  run_id TEXT PRIMARY KEY,
+  seq INTEGER NOT NULL DEFAULT 0,
+  phase TEXT NOT NULL,
+  step INTEGER NOT NULL DEFAULT 0,
+  messages_json TEXT NOT NULL,
+  pending_tools_json TEXT,
+  steps_used INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_graph ON agent_runs(graph_id);
+CREATE INDEX IF NOT EXISTS idx_run_deps_dep ON run_dependencies(depends_on_run_id);
+CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_id);
+`
+
+// 设计画布表（v23）。抽成常量供启动自愈复用。
+const CANVAS_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS canvas_docs (
+  doc_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
+  doc TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS canvas_ops (
+  doc_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  author TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  op TEXT NOT NULL,
+  PRIMARY KEY (doc_id, revision)
+);
+CREATE TABLE IF NOT EXISTS canvas_registry (
+  project_id TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL,
+  view TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL
+);
+`
+
+// 设备同步表（v18）。只含建表与普通索引，触发器与基线回填仍留在迁移块里。
+const SYNC_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS sync_changes (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  change_id TEXT NOT NULL UNIQUE,
+  device_id TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  op TEXT NOT NULL,
+  payload TEXT,
+  base_version INTEGER,
+  new_version INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_applied (
+  change_id TEXT PRIMARY KEY,
+  source_device_id TEXT NOT NULL,
+  applied_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_cursors (
+  device_id TEXT NOT NULL,
+  peer_device_id TEXT NOT NULL,
+  cursor INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (device_id, peer_device_id)
+);
+CREATE TABLE IF NOT EXISTS sync_leases (
+  conversation_id TEXT PRIMARY KEY,
+  owner_device_id TEXT NOT NULL,
+  epoch INTEGER NOT NULL DEFAULT 1,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_conflicts (
+  id TEXT PRIMARY KEY,
+  change_id TEXT NOT NULL,
+  source_device_id TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  local_payload TEXT,
+  remote_payload TEXT NOT NULL,
+  op TEXT NOT NULL,
+  base_version INTEGER,
+  new_version INTEGER,
+  lease_epoch INTEGER,
+  status TEXT NOT NULL DEFAULT 'open',
+  reason TEXT,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_active_seq
+  ON messages(conversation_id,seq) WHERE deleted_at IS NULL;
+`
+
+// 全文检索表（v17）。虚拟表缺索引时按需重建（rebuild 由自愈逻辑单独触发）。
+const SEARCH_SCHEMA_SQL = `
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+  content, tool_calls, content='messages', tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid,content,tool_calls) VALUES(new.rowid,new.content,new.tool_calls);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts,rowid,content,tool_calls)
+  VALUES('delete',old.rowid,old.content,old.tool_calls);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts,rowid,content,tool_calls)
+  VALUES('delete',old.rowid,old.content,old.tool_calls);
+  INSERT INTO messages_fts(rowid,content,tool_calls) VALUES(new.rowid,new.content,new.tool_calls);
+END;
+`
+
+// 启动自愈的必需表清单：历史上把新表语句追加进已发布的迁移块，会让「版本号已到位、
+// 表却没建」的旧库跳过整块。open() 会核对这份清单并幂等补建。
+const REQUIRED_TABLES = [
+  'settings',
+  'providers',
+  'api_keys',
+  'key_events',
+  'conversations',
+  'messages',
+  'kbs',
+  'kb_documents',
+  'kb_chunks',
+  'kb_embeddings',
+  'projects',
+  'agent_runs',
+  'agent_tool_calls',
+  'graph_node_requests',
+  'remote_devices',
+  'remote_pairing_tickets',
+  'remote_sessions',
+  'remote_device_grants',
+  'remote_events',
+  'remote_event_state',
+  'remote_commands',
+  'agent_approvals',
+  'remote_run_controls',
+  'remote_audit_logs',
+  'run_dispatch_requests',
+  'run_events',
+  'run_graphs',
+  'run_dependencies',
+  'cluster_plans',
+  'run_checkpoints',
+  'sync_changes',
+  'sync_applied',
+  'sync_cursors',
+  'sync_leases',
+  'sync_conflicts',
+  'canvas_docs',
+  'canvas_ops',
+  'canvas_registry'
+]
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -174,6 +360,43 @@ function columnExists(db, table, col) {
     .some((r) => r.name === col)
 }
 
+function tableNameSet(db) {
+  return new Set(
+    db
+      .prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')")
+      .all()
+      .map((row) => row.name)
+  )
+}
+
+// 启动自愈：user_version 正常但表缺失时幂等补建。
+// 触发场景：历史版本把新表语句追加进已发布的迁移块，旧库整块跳过（见 CLUSTER_SCHEMA_SQL）。
+function healSchema(db) {
+  const before = tableNameSet(db)
+  const missing = REQUIRED_TABLES.filter((name) => !before.has(name))
+  const ftsMissing = !before.has('messages_fts')
+  if (!missing.length && !ftsMissing) return []
+  for (const sql of [
+    SCHEMA_SQL,
+    require('../main/remote/schema').REMOTE_SCHEMA_SQL,
+    RUN_SCHEMA,
+    CLUSTER_SCHEMA_SQL,
+    SYNC_SCHEMA_SQL,
+    CANVAS_SCHEMA_SQL,
+    SEARCH_SCHEMA_SQL
+  ]) {
+    db.exec(sql)
+  }
+  // 全文索引刚建出来是空的，按 messages 重建一次；已有索引不做重建，避免每次启动扫全表。
+  if (ftsMissing) db.exec("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+  const after = tableNameSet(db)
+  const stillMissing = REQUIRED_TABLES.filter((name) => !after.has(name))
+  if (stillMissing.length) {
+    throw new Error(`数据库结构自愈失败，仍缺少表：${stillMissing.join('、')}`)
+  }
+  return ftsMissing ? [...missing, 'messages_fts'] : missing
+}
+
 function migrate(db) {
   const row = db.prepare('PRAGMA user_version').get()
   const current = Number(row && row.user_version) || 0
@@ -309,47 +532,7 @@ function migrate(db) {
               db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`)
           }
         }
-        db.exec(`
-CREATE TABLE IF NOT EXISTS run_graphs (
-  id TEXT PRIMARY KEY,
-  parent_run_id TEXT,
-  conversation_id TEXT,
-  status TEXT NOT NULL DEFAULT 'running',
-  created_at INTEGER NOT NULL,
-  finished_at INTEGER
-);
-CREATE TABLE IF NOT EXISTS run_dependencies (
-  run_id TEXT NOT NULL,
-  depends_on_run_id TEXT NOT NULL,
-  PRIMARY KEY (run_id, depends_on_run_id)
-);
-CREATE TABLE IF NOT EXISTS cluster_plans (
-  id TEXT PRIMARY KEY,
-  parent_run_id TEXT NOT NULL,
-  conversation_id TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'draft',
-  spec_json TEXT NOT NULL,
-  etag TEXT NOT NULL,
-  request_key TEXT,
-  created_at INTEGER NOT NULL,
-  confirmed_at INTEGER,
-  graph_id TEXT,
-  UNIQUE(parent_run_id, request_key)
-);
-CREATE TABLE IF NOT EXISTS run_checkpoints (
-  run_id TEXT PRIMARY KEY,
-  seq INTEGER NOT NULL DEFAULT 0,
-  phase TEXT NOT NULL,
-  step INTEGER NOT NULL DEFAULT 0,
-  messages_json TEXT NOT NULL,
-  pending_tools_json TEXT,
-  steps_used INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_agent_runs_graph ON agent_runs(graph_id);
-CREATE INDEX IF NOT EXISTS idx_run_deps_dep ON run_dependencies(depends_on_run_id);
-CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_id);
-`)
+        db.exec(CLUSTER_SCHEMA_SQL)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })
     }
@@ -432,21 +615,7 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
     if (current < 17) {
       const { transaction } = require('../main/remote/protocol')
       transaction(db, () => {
-        db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-          content, tool_calls, content='messages', tokenize='trigram'
-        )`)
-        db.exec(`CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
-          INSERT INTO messages_fts(rowid,content,tool_calls) VALUES(new.rowid,new.content,new.tool_calls);
-        END`)
-        db.exec(`CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
-          INSERT INTO messages_fts(messages_fts,rowid,content,tool_calls)
-          VALUES('delete',old.rowid,old.content,old.tool_calls);
-        END`)
-        db.exec(`CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE ON messages BEGIN
-          INSERT INTO messages_fts(messages_fts,rowid,content,tool_calls)
-          VALUES('delete',old.rowid,old.content,old.tool_calls);
-          INSERT INTO messages_fts(rowid,content,tool_calls) VALUES(new.rowid,new.content,new.tool_calls);
-        END`)
+        db.exec(SEARCH_SCHEMA_SQL)
         db.exec("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })
@@ -454,55 +623,7 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
     if (current < 18) {
       const { transaction } = require('../main/remote/protocol')
       transaction(db, () => {
-        db.exec(`CREATE TABLE IF NOT EXISTS sync_changes (
-          seq INTEGER PRIMARY KEY AUTOINCREMENT,
-          change_id TEXT NOT NULL UNIQUE,
-          device_id TEXT NOT NULL,
-          entity TEXT NOT NULL,
-          entity_id TEXT NOT NULL,
-          op TEXT NOT NULL,
-          payload TEXT,
-          base_version INTEGER,
-          new_version INTEGER,
-          created_at INTEGER NOT NULL
-        )`)
-        db.exec(`CREATE TABLE IF NOT EXISTS sync_applied (
-          change_id TEXT PRIMARY KEY,
-          source_device_id TEXT NOT NULL,
-          applied_at INTEGER NOT NULL
-        )`)
-        db.exec(`CREATE TABLE IF NOT EXISTS sync_cursors (
-          device_id TEXT NOT NULL,
-          peer_device_id TEXT NOT NULL,
-          cursor INTEGER NOT NULL DEFAULT 0,
-          updated_at INTEGER NOT NULL,
-          PRIMARY KEY (device_id, peer_device_id)
-        )`)
-        db.exec(`CREATE TABLE IF NOT EXISTS sync_leases (
-          conversation_id TEXT PRIMARY KEY,
-          owner_device_id TEXT NOT NULL,
-          epoch INTEGER NOT NULL DEFAULT 1,
-          expires_at INTEGER NOT NULL
-        )`)
-        db.exec(`CREATE TABLE IF NOT EXISTS sync_conflicts (
-          id TEXT PRIMARY KEY,
-          change_id TEXT NOT NULL,
-          source_device_id TEXT NOT NULL,
-          entity TEXT NOT NULL,
-          entity_id TEXT NOT NULL,
-          local_payload TEXT,
-          remote_payload TEXT NOT NULL,
-          op TEXT NOT NULL,
-          base_version INTEGER,
-          new_version INTEGER,
-          lease_epoch INTEGER,
-          status TEXT NOT NULL DEFAULT 'open',
-          reason TEXT,
-          created_at INTEGER NOT NULL,
-          resolved_at INTEGER
-        )`)
-        db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_active_seq
-          ON messages(conversation_id,seq) WHERE deleted_at IS NULL`)
+        db.exec(SYNC_SCHEMA_SQL)
         db.exec(
           "INSERT OR IGNORE INTO settings(key,value) VALUES('syncDeviceId',json_quote(lower(hex(randomblob(16)))))"
         )
@@ -616,30 +737,7 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
       // 注册表把项目映射到文档，并保存画布视图状态（当前页、相机）。
       const { transaction } = require('../main/remote/protocol')
       transaction(db, () => {
-        db.exec(`
-          CREATE TABLE IF NOT EXISTS canvas_docs (
-            doc_id TEXT PRIMARY KEY,
-            project_id TEXT NOT NULL,
-            revision INTEGER NOT NULL DEFAULT 0,
-            doc TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
-          );
-          CREATE TABLE IF NOT EXISTS canvas_ops (
-            doc_id TEXT NOT NULL,
-            revision INTEGER NOT NULL,
-            author TEXT NOT NULL,
-            at INTEGER NOT NULL,
-            op TEXT NOT NULL,
-            PRIMARY KEY (doc_id, revision)
-          );
-          CREATE TABLE IF NOT EXISTS canvas_registry (
-            project_id TEXT PRIMARY KEY,
-            doc_id TEXT NOT NULL,
-            view TEXT NOT NULL DEFAULT '{}',
-            created_at INTEGER NOT NULL
-          );
-        `)
+        db.exec(CANVAS_SCHEMA_SQL)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })
     }
@@ -702,6 +800,21 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_call ON agent_tool_calls(run_id, call_
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
       })
     }
+    if (current < 28) {
+      // v28：补齐被追加进 v10 迁移块的任务图/集群计划/检查点表。
+      // v19 追加建表时 SCHEMA_VERSION 已到 19，已升到 v10+ 的旧库不会重跑 v10 块，
+      // 于是出现 user_version 正常但 cluster_plans 不存在（agent:plan:list 报错）。
+      const { transaction } = require('../main/remote/protocol')
+      transaction(db, () => {
+        db.exec(CLUSTER_SCHEMA_SQL)
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      })
+    }
+  }
+  // 版本号到位但表缺失（历史迁移块被跳过等）：启动时幂等补建，避免运行期才报 no such table。
+  const healed = healSchema(db)
+  if (healed.length) {
+    console.warn(`[db] 启动自愈：已补齐缺失表 ${healed.join('、')}`)
   }
 }
 // duplication in test runners (vite-node externalization) — in production the

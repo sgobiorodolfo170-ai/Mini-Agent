@@ -134,3 +134,36 @@ export async function startChat(win, content) {
   await win.getByTestId('chat-input').fill(content)
   await win.keyboard.press('Enter')
 }
+
+// 打开浏览器区的「工具执行记录」内部页（左侧导航已移除执行入口）。
+// panelWidth：需要看任务图等宽内容时把浏览器区拖宽，默认保持用户当前宽度。
+export async function openAgentRuns(win, { panelWidth = null } = {}) {
+  await win.getByTestId('nav-chat').click()
+  const panel = win.getByTestId('chat-browser-panel')
+  if (!(await panel.isVisible().catch(() => false))) {
+    await win.getByTestId('chat-browser-panel-toggle').click()
+  }
+  await panel.waitFor({ timeout: 10000 })
+  await win.evaluate(async () => {
+    const state = await window.api.browser.state()
+    const existing = state.tabs.find((tab) => tab.internal === 'runs')
+    const tab = existing || (await window.api.browser.open({ url: 'miniagent://runs' }))
+    await window.api.browser.activate(tab.id)
+  })
+  await win.getByTestId('browser-internal-page').waitFor({ timeout: 10000 })
+  await win.locator('[data-testid="agent-run"]').first().waitFor({ timeout: 10000 })
+  if (panelWidth) {
+    const current = await panel.evaluate((el) => Math.round(el.getBoundingClientRect().width))
+    if (Math.abs(current - panelWidth) > 4) {
+      const box = await win.getByTestId('chat-browser-divider').boundingBox()
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      // 分隔线在浏览器区左侧：鼠标向左移动会让浏览器区变宽
+      await win.mouse.move(x, y)
+      await win.mouse.down()
+      await win.mouse.move(x + current - panelWidth, y, { steps: 10 })
+      await win.mouse.up()
+      await win.waitForTimeout(200)
+    }
+  }
+}

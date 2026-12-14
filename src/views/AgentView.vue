@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import TaskGraphEditor from '../components/agent/TaskGraphEditor.vue'
 import UiIcon from '../components/UiIcon.vue'
@@ -10,6 +10,38 @@ import { useUiStore } from '../stores/ui'
 const agent = useAgentStore()
 const ui = useUiStore()
 const expandedResult = ref({})
+// 工具命令卡片倒序：最近执行的排在最上面
+const orderedCalls = computed(() => [...agent.calls].reverse())
+// 左列表折叠：折叠后详情卡铺满浏览器区左侧
+const listCollapsed = ref(false)
+// 左列表与详情之间的拖动调宽（复用全局列表宽度偏好 220–320px）
+let stopListResize = null
+function startListResize(e) {
+  if (e.button !== undefined && e.button !== 0) return
+  e.preventDefault()
+  if (stopListResize) stopListResize()
+  const startX = e.clientX
+  const startW = ui.chatListWidth
+  const move = (ev) => {
+    ui.setChatListWidth(startW + ev.clientX - startX)
+  }
+  const up = () => {
+    window.removeEventListener('mousemove', move)
+    window.removeEventListener('mouseup', up)
+    window.removeEventListener('blur', up)
+    if (stopListResize === up) stopListResize = null
+  }
+  stopListResize = up
+  window.addEventListener('mousemove', move)
+  window.addEventListener('mouseup', up)
+  window.addEventListener('blur', up)
+}
+function resizeListBy(delta) {
+  ui.setChatListWidth(ui.chatListWidth + delta)
+}
+onBeforeUnmount(() => {
+  if (stopListResize) stopListResize()
+})
 
 // 仅运行中提供停止入口（F17：done/error/stopped 记录不再显示可用停止按钮）
 const isRunning = computed(
@@ -243,20 +275,27 @@ async function copyResult(c) {
 
 <template>
   <div class="h-full flex min-w-0 bg-panel">
-    <!-- 左栏：记录列表（两行：目标摘要 + 状态/时间） -->
+    <!-- 左栏：执行记录（会话标题卡片靠左纵向排列） -->
     <aside
+      v-if="!listCollapsed"
       class="shrink-0 flex flex-col bg-panel"
       :style="{ width: ui.chatListWidth + 'px' }"
       aria-label="执行记录"
     >
       <div
-        class="px-3 py-3 text-base font-semibold text-ink-primary border-b border-line-subtle bg-panel"
+        class="px-3 py-3 flex items-center gap-2 text-base font-semibold text-ink-primary border-b border-line-subtle bg-panel"
       >
-        执行记录
-        <div v-if="agent.queue" class="px-3 pb-2 text-[11px] text-ink-muted">
+        <span class="shrink-0">执行记录</span>
+        <span v-if="agent.queue" class="min-w-0 truncate text-[11px] font-normal text-ink-muted">
           执行槽 {{ agent.queue.activeSlots }}/{{ agent.queue.slotLimit }} · 排队
           {{ agent.queue.queued }}
-        </div>
+        </span>
+        <span
+          v-if="agent.runs.length"
+          class="ml-auto shrink-0 text-[11px] font-normal text-ink-muted"
+        >
+          {{ agent.runs.length }} 条
+        </span>
       </div>
       <div class="scroll-region flex-1 p-2 space-y-1 bg-panel">
         <div
@@ -271,8 +310,17 @@ async function copyResult(c) {
           @click="agent.select(r.id)"
           @keydown.enter.prevent="agent.select(r.id)"
         >
-          <div class="truncate text-sm mb-1" :title="r.goal">{{ r.goal }}</div>
-          <div class="flex items-center gap-2">
+          <div class="truncate text-sm" :title="r.goal">{{ r.goal }}</div>
+          <div
+            v-if="r.projectName"
+            class="mt-0.5 mb-1 flex items-center gap-1 truncate text-[11px] text-ink-muted"
+            data-testid="run-project"
+            :title="r.projectName"
+          >
+            <UiIcon name="folder" :size="11" class="shrink-0" />
+            <span class="truncate">{{ r.projectName }}</span>
+          </div>
+          <div class="flex items-center gap-2" :class="r.projectName ? '' : 'mt-1'">
             <StatusBadge :status="r.status" />
             <span v-if="r.control_mode" class="text-[11px] text-ink-muted">
               · {{ r.control_mode === 'transferred' ? '接手' : '派发' }}
@@ -289,13 +337,55 @@ async function copyResult(c) {
       </div>
     </aside>
 
-    <section class="flex-1 min-w-0 flex flex-col m-3 chat-surface overflow-hidden">
+    <!-- 列表与详情之间的拖动热区：不改变 12px 视觉间隔，悬停高亮提示可拖 -->
+    <div
+      v-if="!listCollapsed"
+      class="w-3 shrink-0 cursor-col-resize transition-colors hover:bg-brand/15 active:bg-brand/25"
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      aria-label="调整执行记录列表与详情宽度"
+      aria-valuemin="220"
+      aria-valuemax="320"
+      :aria-valuenow="ui.chatListWidth"
+      data-testid="runs-list-divider"
+      title="左右拖动调整列表与详情宽度"
+      @mousedown="startListResize"
+      @keydown.left.prevent="resizeListBy(-16)"
+      @keydown.right.prevent="resizeListBy(16)"
+      @keydown.home.prevent="ui.setChatListWidth(220)"
+      @keydown.end.prevent="ui.setChatListWidth(320)"
+    />
+
+    <section
+      class="relative flex-1 min-w-0 min-h-0 flex flex-col chat-surface overflow-hidden rounded-tr-none"
+      :class="listCollapsed ? 'ml-0 rounded-tl-none' : ''"
+    >
+      <!-- 左上角折叠/展开按钮：无选中记录时也常驻，避免折叠后无入口 -->
+      <button
+        class="icon-btn absolute left-2 top-2 z-10"
+        :title="listCollapsed ? '展开执行记录列表' : '折叠执行记录列表'"
+        :aria-label="listCollapsed ? '展开执行记录列表' : '折叠执行记录列表'"
+        :aria-expanded="!listCollapsed"
+        data-testid="agent-runs-list-toggle"
+        @click="listCollapsed = !listCollapsed"
+      >
+        <UiIcon :name="listCollapsed ? 'chevronRight' : 'chevronLeft'" :size="16" />
+      </button>
       <template v-if="agent.activeRunId && agent.activeRun">
         <!-- 顶部：目标全文 / 状态 / 耗时（F17） -->
-        <header class="shrink-0 px-5 py-3.5 bg-surface flex items-start gap-3">
+        <header class="shrink-0 pl-12 pr-5 py-3.5 bg-surface flex items-start gap-3">
           <div class="min-w-0 flex-1">
             <h2 class="text-sm font-medium break-words" :title="agent.activeRun.goal">
               {{ agent.activeRun.goal }}
+              <span
+                v-if="agent.activeRun.projectName"
+                class="ml-1.5 inline-flex items-center gap-1 rounded bg-subtle px-1.5 py-0.5 align-middle text-[11px] font-normal text-ink-secondary"
+                data-testid="run-detail-project"
+              >
+                <UiIcon name="folder" :size="11" />
+                {{ agent.activeRun.projectName }}
+              </span>
             </h2>
             <div class="text-xs text-ink-muted mt-1 flex items-center gap-2 flex-wrap">
               <StatusBadge :status="agent.activeRun.status" />
@@ -641,8 +731,8 @@ async function copyResult(c) {
             该任务没有工具调用
           </div>
 
-          <!-- 步骤卡：可折叠，参数与结果在展开区（F17） -->
-          <div v-for="c in agent.calls" :key="c.id" class="card p-3 space-y-2 text-sm">
+          <!-- 步骤卡：倒序展示（最近执行的在最上面），可折叠，参数与结果在展开区（F17） -->
+          <div v-for="c in orderedCalls" :key="c.id" class="card p-3 space-y-2 text-sm">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="font-medium text-brand-ink">#{{ c.step }} {{ c.tool }}</span>
               <span class="text-xs text-ink-muted">{{

@@ -10,6 +10,7 @@ import FilesView from './FilesView.vue'
 import DesignCanvasView from './DesignCanvasView.vue'
 import TerminalView from './TerminalView.vue'
 import SideTaskView from './SideTaskView.vue'
+import AgentView from './AgentView.vue'
 
 const browser = useBrowserStore()
 const ui = useUiStore()
@@ -183,7 +184,8 @@ const INTERNAL_PAGES = {
   files: 'miniagent://files',
   canvas: 'miniagent://canvas',
   terminal: 'miniagent://terminal',
-  side: 'miniagent://side'
+  side: 'miniagent://side',
+  runs: 'miniagent://runs'
 }
 
 async function openInternal(name) {
@@ -732,6 +734,26 @@ onBeforeUnmount(async () => {
 
                   <button
                     class="w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl border border-line-subtle bg-surface text-left transition-colors hover:bg-subtle"
+                    data-testid="browser-quick-runs"
+                    @click="openInternal('runs')"
+                  >
+                    <span
+                      class="w-10 h-10 shrink-0 grid place-items-center rounded-xl bg-subtle text-ink-secondary"
+                    >
+                      <UiIcon name="listCheck" :size="18" />
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span class="block text-sm font-semibold text-ink-primary">
+                        工具执行记录
+                      </span>
+                      <span class="block mt-0.5 text-xs text-ink-muted truncate">
+                        查看任务运行与工具调用台账
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    class="w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl border border-line-subtle bg-surface text-left transition-colors hover:bg-subtle"
                     data-testid="browser-quick-standalone"
                     @click="ui.view = 'browser'"
                   >
@@ -836,6 +858,7 @@ onBeforeUnmount(async () => {
                 <FilesView v-else-if="internalPage === 'files'" />
                 <TerminalView v-else-if="internalPage === 'terminal'" />
                 <SideTaskView v-else-if="internalPage === 'side'" />
+                <AgentView v-else-if="internalPage === 'runs'" />
               </div>
             </div>
           </div>

@@ -1195,8 +1195,9 @@ function hasUnfinishedToolCalls(db, runId) {
 function listRuns(db, limit = 50) {
   return db
     .prepare(
-      `SELECT r.*, c.title AS conversationTitle FROM agent_runs r
+      `SELECT r.*, c.title AS conversationTitle, p.name AS projectName FROM agent_runs r
        LEFT JOIN conversations c ON c.id = r.conversation_id
+       LEFT JOIN projects p ON p.id = c.project_id
        ORDER BY r.started_at DESC LIMIT ?`
     )
     .all(limit)

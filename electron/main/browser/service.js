@@ -33,7 +33,8 @@ const INTERNAL_PAGES = {
   files: '工作区文件',
   canvas: '设计画布',
   terminal: '终端',
-  side: '临时会话'
+  side: '临时会话',
+  runs: '工具执行记录'
 }
 
 function parseInternalUrl(rawUrl) {

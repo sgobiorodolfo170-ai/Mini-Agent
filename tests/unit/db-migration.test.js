@@ -173,4 +173,50 @@ describe('旧库迁移', () => {
     expect(db.prepare('PRAGMA user_version').get().user_version).toBe(dbm.SCHEMA_VERSION)
     expect(db.prepare('SELECT COUNT(*) AS c FROM conversations').get().c).toBe(1)
   })
+
+  // v19 曾把任务图/集群计划/检查点表追加进已发布的 v10 迁移块，已升到 v10+ 的旧库
+  // 会整块跳过，留下「版本号正常但表不存在」的库（agent:plan:list 直接报错）。
+  it('v27 库缺少集群计划相关表时幂等补齐', () => {
+    dbm.open(dbPath)
+    const legacy = dbm.get()
+    legacy.exec(`
+      DROP TABLE IF EXISTS cluster_plans;
+      DROP TABLE IF EXISTS run_graphs;
+      DROP TABLE IF EXISTS run_dependencies;
+      DROP TABLE IF EXISTS run_checkpoints;
+      PRAGMA user_version = 27;
+    `)
+    dbm.close()
+
+    const migrated = dbm.open(dbPath)
+    const tables = migrated
+      .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+      .all()
+      .map((row) => row.name)
+    expect(tables).toEqual(
+      expect.arrayContaining(['cluster_plans', 'run_graphs', 'run_dependencies', 'run_checkpoints'])
+    )
+    expect(migrated.prepare('PRAGMA user_version').get().user_version).toBe(dbm.SCHEMA_VERSION)
+    // 表可用：plan 列表查询不再抛 no such table
+    expect(() => migrated.prepare('SELECT * FROM cluster_plans').all()).not.toThrow()
+  })
+
+  // 启动自愈：版本号已到位但表缺失（历史迁移块被跳过/库被异常修改）时自动补建。
+  it('版本号已是最新但表缺失时启动自愈补表，并保留既有数据', () => {
+    const db = dbm.open(dbPath)
+    const conversation = repos.createConversation(db, { title: '自愈保留会话' })
+    db.exec('DROP TABLE IF EXISTS canvas_docs')
+    db.exec('DROP TABLE IF EXISTS sync_leases')
+    db.exec(`PRAGMA user_version = ${dbm.SCHEMA_VERSION}`)
+    dbm.close()
+
+    const healed = dbm.open(dbPath)
+    const tables = healed
+      .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+      .all()
+      .map((row) => row.name)
+    expect(tables).toEqual(expect.arrayContaining(['canvas_docs', 'sync_leases']))
+    const kept = healed.prepare('SELECT title FROM conversations WHERE id=?').get(conversation.id)
+    expect(kept.title).toBe('自愈保留会话')
+  })
 })

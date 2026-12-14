@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   closeApp,
   launchApp,
+  openAgentRuns,
   patchOpenDialog,
   setupProviderAndKey,
   unexpectedErrors
@@ -54,9 +55,12 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
 
     expect(fs.readFileSync(mock.state.agentFile, 'utf8')).toBe('E2E写入内容')
 
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
+    await win.getByTestId('agent-run').filter({ hasText: '自动授权项目' }).first().waitFor()
     await win.getByTestId('agent-run').click()
     await win.getByText('write_file').first().waitFor({ timeout: 15000 })
+    // 运行详情标题后带出会话所属项目，便于识别来源
+    await win.getByTestId('run-detail-project').getByText('自动授权项目').waitFor()
     // 步骤卡参数默认折叠（F17）：写入内容在参数 JSON 中，展开后断言回放
     await win.getByText('参数', { exact: true }).click()
     await win.getByText('E2E写入内容').first().waitFor({ timeout: 15000 })
@@ -88,7 +92,7 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     expect(fs.readFileSync(mock.state.agentFile, 'utf8')).toBe('E2E写入内容')
 
     // 审计：写入与普通命令都记录 permission:full（命令未弹卡直接执行）
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win.getByTestId('agent-run').click()
     await win.getByText('确认方式：permission:full').first().waitFor({ timeout: 15000 })
     expect(await win.getByText('确认方式：permission:full').count()).toBe(2)
@@ -125,7 +129,7 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     expect(fs.readFileSync(mock.state.agentFile, 'utf8')).toBe('E2E写入内容')
 
     // 审计：run_command 决定来自 desktop；执行结果是失败安全文案（未以普通权限执行）
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win.getByTestId('agent-run').click()
     await win.getByText('确认方式：desktop').first().waitFor({ timeout: 15000 })
     await win
@@ -157,7 +161,7 @@ describe('Agent 全链路（工具调用 + 分级确认 + 执行日志）', () =
     expect(fs.existsSync(mock.state.agentFile)).toBe(false)
 
     // 审计：拒绝调用记录 permission:plan，错误文案说明只做分析与规划
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win.getByTestId('agent-run').click()
     await win.getByText('确认方式：permission:plan').first().waitFor({ timeout: 15000 })
     await win.getByText('授权拒绝: 计划模式不允许产生副作用的操作').first().waitFor({
@@ -287,7 +291,7 @@ describe.skipIf(!sandboxE2eReady)('命令沙箱（阶段 2：语义切换 + 沙�
     await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
     expect(await win.getByRole('dialog').count()).toBe(0)
 
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win.getByTestId('agent-run').click()
     await win.getByText('确认方式：sandbox').first().waitFor({ timeout: 15000 })
     await win.getByText('沙箱内').first().waitFor({ timeout: 15000 })
@@ -317,7 +321,7 @@ describe.skipIf(!sandboxE2eReady)('命令沙箱（阶段 2：语义切换 + 沙�
     await win.getByRole('dialog').getByRole('button', { name: '允许执行' }).click()
     await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
 
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win.getByTestId('agent-run').click()
     await win.getByText('确认方式：desktop').first().waitFor({ timeout: 15000 })
     await win.getByText('沙箱内').first().waitFor({ timeout: 15000 })
@@ -345,7 +349,7 @@ describe.skipIf(!sandboxE2eReady)('命令沙箱（阶段 2：语义切换 + 沙�
     await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
     expect(await win.getByRole('dialog').count()).toBe(0)
 
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win.getByTestId('agent-run').click()
     await win.getByText('确认方式：permission:full').first().waitFor({ timeout: 15000 })
     await win.getByText('沙箱内').first().waitFor({ timeout: 15000 })
@@ -375,7 +379,7 @@ describe.skipIf(!sandboxE2eReady)('命令沙箱（阶段 2：语义切换 + 沙�
     await win.getByText('文件已写入，任务完成。').waitFor({ timeout: 45000 })
     expect(await win.getByRole('dialog').count()).toBe(0)
 
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win.getByTestId('agent-run').click()
     await win.getByText('确认方式：permission:full').first().waitFor({ timeout: 15000 })
     await win.getByText('沙箱内').first().waitFor({ timeout: 15000 })

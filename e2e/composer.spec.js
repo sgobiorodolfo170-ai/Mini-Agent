@@ -343,7 +343,7 @@ describe('AgentComposer 视觉与状态验收', () => {
     expect(await pill.innerText()).toContain('处理中')
     await win.screenshot({ path: path.join(OUT, '05-task-running.png') })
     await pill.click()
-    await win.getByTestId('nav-agent').waitFor()
+    await win.getByTestId('browser-internal-page').waitFor()
     expect(await win.locator('[data-testid="agent-run"]').count()).toBeGreaterThan(0)
     await win.getByTestId('nav-chat').click()
     await win.getByTestId('chat-stop').click()

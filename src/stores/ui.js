@@ -15,9 +15,10 @@ function clampListWidth(w) {
   return Math.min(320, Math.max(220, n))
 }
 
+// 上限由视图按当前窗口可用空间决定（见 ChatView 的 browserPanelMaxWidth），
+// 这里只保证最小值，避免固定上限把已记忆的宽度夹死。
 function clampBrowserPanelWidth(w) {
-  const n = Number(w) || 480
-  return Math.min(720, Math.max(360, n))
+  return Math.max(360, Number(w) || 480)
 }
 
 export const useUiStore = defineStore('ui', {

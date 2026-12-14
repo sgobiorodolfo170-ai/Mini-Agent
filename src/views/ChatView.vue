@@ -64,16 +64,36 @@ const optimizing = ref(false)
 const pinnedCollapsed = ref(false)
 const projectsCollapsed = ref(false)
 const recentCollapsed = ref(false)
-const workspaceWidth = ref(window.innerWidth)
+// 会话展示区（聊天主卡）最小宽度：拖动分隔线或缩放窗口时不得窄于该值
+const CHAT_MIN_WIDTH = 360
+const PANEL_MIN_WIDTH = 360
+// 聊天主卡左右外边距（m-3）+ 浏览器区右侧外边距（mr-3）
+const LAYOUT_CHROME = 36
+const workspaceEl = ref(null)
+// 右侧工作区实际宽度（用 ResizeObserver 测量，包含会话列表开关/窗口缩放的变化）
+const workspaceWidth = ref(0)
+const windowWidth = ref(window.innerWidth)
+const fallbackWorkspaceWidth = computed(() =>
+  Math.max(0, windowWidth.value - 64 - (ui.chatListVisible ? ui.chatListWidth + 4 : 0))
+)
+const effectiveWorkspaceWidth = computed(() => workspaceWidth.value || fallbackWorkspaceWidth.value)
+// 浏览器区宽度由「会话区不小于 360」反推：会话区越窄，浏览器区越宽。
+const browserPanelMinWidth = computed(() => PANEL_MIN_WIDTH)
 const browserPanelMaxWidth = computed(() =>
   Math.max(
-    360,
-    Math.min(720, workspaceWidth.value - (ui.chatListVisible ? ui.chatListWidth : 0) - 72)
+    browserPanelMinWidth.value,
+    effectiveWorkspaceWidth.value - LAYOUT_CHROME - CHAT_MIN_WIDTH
   )
 )
 const visibleBrowserPanelWidth = computed(() =>
-  Math.min(ui.browserPanelWidth, browserPanelMaxWidth.value)
+  Math.max(browserPanelMinWidth.value, Math.min(browserPanelMaxWidth.value, ui.browserPanelWidth))
 )
+// 内部页由渲染层绘制，可以铺满面板直到圆角；网页标签是原生视图，
+// 底部保留 22px，避免不透明矩形盖住面板下圆角。
+const browserPanelFillsBottom = computed(() => {
+  const tab = browser.activeTab
+  return !!(tab && tab.internal)
+})
 
 const conv = computed(() => chat.activeConv)
 const activeProject = computed(() =>
@@ -805,9 +825,8 @@ const runningRuns = computed(() => agent.runs.filter((r) => r.status === 'runnin
 const doneRunsToday = computed(() =>
   agent.runs.filter((r) => r.status === 'done' && (r.ended_at || 0) >= startOfToday())
 )
-// 徽标点击跳转「智能任务」并选中对应运行记录（业务层已有能力，非占位）
-function openRun(item) {
-  ui.view = 'agent'
+// 徽标点击在浏览器区打开「工具执行记录」并选中对应运行记录
+async function openRun(item) {
   const target =
     item.id === 'running'
       ? runningRuns.value[0]
@@ -815,11 +834,18 @@ function openRun(item) {
         ? doneRunsToday.value[0]
         : runningRuns.value[0]
   if (target) agent.select(target.id)
+  try {
+    await openInternalPage('runs')
+  } catch (e) {
+    ui.toast('打开工具执行记录失败：' + String((e && e.message) || e), 'error')
+  }
 }
 const composerStatusItems = computed(() => {
   const items = []
   const goRuns = () => {
-    ui.view = 'agent'
+    openInternalPage('runs').catch((e) =>
+      ui.toast('打开工具执行记录失败：' + String((e && e.message) || e), 'error')
+    )
   }
   if (chat.agentMode) {
     if (runningRuns.value.length) {
@@ -912,6 +938,14 @@ function addSelectionToChat() {
   if (selection) selection.removeAllRanges()
   composerRef.value?.focus?.()
 }
+// 打开浏览器区内部页（工具执行记录 / 临时会话等）：先创建/复用内部标签，再展开面板，
+// 避免面板初始化时额外打开空白标签。
+async function openInternalPage(name) {
+  const existing = browser.tabs.find((tab) => tab.internal === name)
+  const tab = existing || (await browser.open(`miniagent://${name}`))
+  if (!ui.browserPanelOpen) await toggleBrowserPanel()
+  await browser.activate(tab.id)
+}
 async function askSelectionInSideTask() {
   const text = selectionMenu.value.text
   hideSelectionMenu()
@@ -920,11 +954,7 @@ async function askSelectionInSideTask() {
   const selection = window.getSelection()
   if (selection) selection.removeAllRanges()
   try {
-    // 先创建/复用内部标签，再展开面板：避免面板初始化时额外打开空白标签
-    const existing = browser.tabs.find((tab) => tab.internal === 'side')
-    const tab = existing || (await browser.open('miniagent://side'))
-    if (!ui.browserPanelOpen) await toggleBrowserPanel()
-    await browser.activate(tab.id)
+    await openInternalPage('side')
   } catch (e) {
     ui.toast('打开临时会话失败：' + String((e && e.message) || e), 'error')
   }
@@ -950,19 +980,42 @@ function onWindowKeydown(e) {
   if (selectionMenu.value.visible) hideSelectionMenu()
   if (showKbPopover.value) showKbPopover.value = false
 }
+// 展开态下主窗口宽度变化全部由浏览器区吸收，会话展示区宽度保持不变；
+// 展开/折叠本身会程序化调整窗口宽度，这段窗口期内的 resize 事件不参与吸收。
+const PANEL_RESIZE_GUARD_MS = 300
+let suppressPanelResizeAbsorb = false
+let absorbGuardTimer = 0
+let workspaceObserver = null
+
+function measureWorkspace() {
+  if (!workspaceEl.value) return
+  workspaceWidth.value = Math.round(workspaceEl.value.getBoundingClientRect().width)
+}
+
 function onWindowResize() {
-  workspaceWidth.value = window.innerWidth
+  const width = window.innerWidth
+  const delta = width - windowWidth.value
+  windowWidth.value = width
+  if (!delta || !ui.browserPanelOpen || suppressPanelResizeAbsorb) return
+  ui.setBrowserPanelWidth(ui.browserPanelWidth + delta, false)
 }
 onMounted(() => {
   window.addEventListener('keydown', onWindowKeydown)
   window.addEventListener('resize', onWindowResize)
   document.addEventListener('pointerdown', onDocPointerDown, true)
+  measureWorkspace()
+  if (typeof ResizeObserver !== 'undefined') {
+    workspaceObserver = new ResizeObserver(measureWorkspace)
+    if (workspaceEl.value) workspaceObserver.observe(workspaceEl.value)
+  }
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onWindowKeydown)
   window.removeEventListener('resize', onWindowResize)
   document.removeEventListener('pointerdown', onDocPointerDown, true)
+  if (workspaceObserver) workspaceObserver.disconnect()
   if (stopBrowserResize) stopBrowserResize()
+  clearTimeout(absorbGuardTimer)
   clearTimeout(searchTimer)
   clearTimeout(highlightTimer)
   clearTimeout(selectionTimer)
@@ -994,6 +1047,11 @@ async function toggleBrowserPanel() {
   const delta = panelWidth + 12
   const winApi = window.api && window.api.window
   if (winApi && typeof winApi.resizeForPanel === 'function') {
+    suppressPanelResizeAbsorb = true
+    clearTimeout(absorbGuardTimer)
+    absorbGuardTimer = setTimeout(() => {
+      suppressPanelResizeAbsorb = false
+    }, PANEL_RESIZE_GUARD_MS)
     try {
       const res = await winApi.resizeForPanel(opening ? delta : -delta)
       // 屏幕空间不足以完整拓宽时，按缺口收窄面板宽度，继续保证会话区宽度不变
@@ -1013,7 +1071,9 @@ async function toggleBrowserPanel() {
 let stopBrowserResize = null
 
 function setBrowserPanelWidth(width) {
-  ui.setBrowserPanelWidth(Math.max(360, Math.min(browserPanelMaxWidth.value, width)))
+  ui.setBrowserPanelWidth(
+    Math.max(browserPanelMinWidth.value, Math.min(browserPanelMaxWidth.value, width))
+  )
 }
 
 function resizeBrowserPanelBy(delta) {
@@ -1028,7 +1088,10 @@ function startBrowserResize(e) {
   const startW = visibleBrowserPanelWidth.value
   const move = (ev) => {
     ui.setBrowserPanelWidth(
-      Math.max(360, Math.min(browserPanelMaxWidth.value, startW + startX - ev.clientX)),
+      Math.max(
+        browserPanelMinWidth.value,
+        Math.min(browserPanelMaxWidth.value, startW + startX - ev.clientX)
+      ),
       false
     )
   }
@@ -1321,11 +1384,11 @@ function startBrowserResize(e) {
       />
     </aside>
 
-    <div class="relative flex-1 min-w-0 min-h-0 flex">
+    <div ref="workspaceEl" class="relative flex-1 min-w-0 min-h-0 flex">
       <!-- 聊天主区：整个右区为白底悬浮卡片（含页头、消息与输入区） -->
       <!-- 内边距用于露出卡片自身的白边，便于在元素选择器中直接选中整张卡片 -->
       <section
-        class="flex-1 min-w-0 flex flex-col m-3 p-2 chat-surface overflow-hidden"
+        class="flex-1 min-w-0 min-h-0 flex flex-col m-3 p-2 chat-surface overflow-hidden"
         data-testid="chat-main"
       >
         <!-- 页头：列表开关 / 标题 / 生效模型 / 更多（设置入口统一在侧栏「设置」） -->
@@ -1616,7 +1679,7 @@ function startBrowserResize(e) {
         tabindex="0"
         aria-orientation="vertical"
         aria-label="调整会话与内置浏览器宽度"
-        aria-valuemin="360"
+        :aria-valuemin="browserPanelMinWidth"
         :aria-valuemax="browserPanelMaxWidth"
         :aria-valuenow="visibleBrowserPanelWidth"
         data-testid="chat-browser-divider"
@@ -1624,13 +1687,14 @@ function startBrowserResize(e) {
         @mousedown="startBrowserResize"
         @keydown.left.prevent="resizeBrowserPanelBy(-16)"
         @keydown.right.prevent="resizeBrowserPanelBy(16)"
-        @keydown.home.prevent="setBrowserPanelWidth(360)"
+        @keydown.home.prevent="setBrowserPanelWidth(browserPanelMinWidth)"
         @keydown.end.prevent="setBrowserPanelWidth(browserPanelMaxWidth)"
       />
 
       <aside
         v-if="ui.browserPanelOpen"
-        class="shrink-0 min-h-0 flex flex-col my-3 mr-3 pb-[22px] chat-surface overflow-hidden"
+        class="shrink-0 min-h-0 flex flex-col my-3 mr-3 chat-surface overflow-hidden"
+        :class="browserPanelFillsBottom ? '' : 'pb-[22px]'"
         :style="{ width: visibleBrowserPanelWidth + 'px' }"
         aria-label="内置浏览器侧栏"
         data-testid="chat-browser-panel"

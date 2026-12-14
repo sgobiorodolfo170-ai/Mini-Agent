@@ -11,7 +11,6 @@ import { useUpdaterStore } from '../../stores/updater'
 import { useAutoUpdateStore } from '../../stores/auto-update'
 import ChatView from '../../views/ChatView.vue'
 import KbView from '../../views/KbView.vue'
-import AgentView from '../../views/AgentView.vue'
 import BrowserView from '../../views/BrowserView.vue'
 import SettingsView from '../../views/SettingsView.vue'
 import ConfirmCard from '../../components/ConfirmCard.vue'
@@ -51,7 +50,6 @@ const updateTitle = computed(() => {
 const navs = [
   { key: 'chat', icon: 'chat', label: '会话' },
   { key: 'kb', icon: 'kb', label: '知识库' },
-  { key: 'agent', icon: 'cluster', label: '执行' },
   { key: 'remote', icon: 'monitor', label: '远程' },
   { key: 'settings', icon: 'settings', label: '设置' }
 ]
@@ -299,7 +297,6 @@ async function closeWindow() {
       <main class="flex-1 min-w-0 relative">
         <ChatView v-show="ui.view === 'chat'" />
         <KbView v-show="ui.view === 'kb'" />
-        <AgentView v-show="ui.view === 'agent'" />
         <BrowserView v-if="ui.view === 'browser'" />
         <SettingsView v-show="ui.view === 'settings'" />
         <RemotePanel v-if="ui.view === 'remote'" />

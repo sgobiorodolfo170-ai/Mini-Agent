@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { closeApp, launchApp, setupProviderAndKey, unexpectedErrors } from './helpers'
+import {
+  closeApp,
+  launchApp,
+  openAgentRuns,
+  setupProviderAndKey,
+  unexpectedErrors
+} from './helpers'
 
 // Agent 集群：开启后一次派发多个子 Agent 并行执行（由任务调度器并发执行）
 let ctx
@@ -47,7 +53,7 @@ describe('Agent 集群并发派发', () => {
     await win.getByText('允许执行', { exact: true }).click()
 
     // 任务完成：结果落在「智能任务」页的执行记录里（会话主区不渲染 Agent 正文）
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win
       .getByTestId('agent-run')
       .filter({ hasText: '并行处理这两件事' })
@@ -111,7 +117,7 @@ describe('Agent 集群并发派发', () => {
     )
     expect(rootRequests).toHaveLength(1)
 
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win.getByTestId('agent-run').filter({ hasText: '请移交任务' }).click()
     await win.getByRole('button', { name: '查看接手任务' }).click()
     await win.getByRole('heading', { name: '接手目标', exact: true }).waitFor()
@@ -134,7 +140,7 @@ describe('Agent 集群并发派发', () => {
       })
     })
     await expect.poll(() => mock.state.requests.some(({ body }) => body?.tools)).toBe(true)
-    await win.getByTestId('nav-agent').click()
+    await openAgentRuns(win)
     await win.getByTestId('agent-run').filter({ hasText: '停止验收任务' }).click()
     await win.getByRole('button', { name: '停止执行' }).click()
     await expect

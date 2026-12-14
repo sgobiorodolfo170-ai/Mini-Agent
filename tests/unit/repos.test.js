@@ -74,6 +74,21 @@ describe('会话任务列表', () => {
     expect(repos.getConversationTodo(db, cid)).toEqual(todo)
     expect(repos.getConversationTodo(db, null)).toEqual({ seq: 0, items: [] })
   })
+
+  it('listRuns 带出会话所属项目名称，非项目会话为空', () => {
+    const db = dbm.get()
+    const project = repos.createProject(db, { name: '演示项目', path: 'D:\\demo' })
+    const inProject = repos.createConversation(db, {
+      title: '项目会话',
+      projectId: project.id
+    })
+    const plain = repos.createConversation(db, { title: '普通会话' })
+    const projectRun = repos.createRun(db, { conversationId: inProject.id, goal: '项目任务' })
+    const plainRun = repos.createRun(db, { conversationId: plain.id, goal: '普通任务' })
+    const runs = repos.listRuns(db)
+    expect(runs.find((run) => run.id === projectRun).projectName).toBe('演示项目')
+    expect(runs.find((run) => run.id === plainRun).projectName).toBeNull()
+  })
 })
 
 describe('providers + keys', () => {
