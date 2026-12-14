@@ -763,55 +763,67 @@ function selectModel({ providerId, modelId }) {
   chat.updateConv(conv.value.id, patch)
 }
 
-// 上下文占用：上限与模型参数里的「上下文窗口」保持一致（tokens × 字符/token），
-// 未配置时回退普通对话策略 maxChars，最后 12000。
+// 上下文占用：计数单位为 token，分母与模型参数里的「上下文窗口」选择项一致（1M / 256K …）。
+// 主进程按字符统计请求构成，这里用当前模型的字符/token 比例统一折算展示。
 const activeModelParams = computed(() => {
   const list = (activeProvider.value && activeProvider.value.models) || []
   return list.find((m) => m.id === activeModelId.value) || {}
 })
+const activeCharsPerToken = computed(() => Number(activeModelParams.value.charsPerToken) || 2)
 const chatContextLimit = computed(() => {
   const windowTokens = Number(activeModelParams.value.contextWindow)
-  const ratio = Number(activeModelParams.value.charsPerToken) || 2
-  if (windowTokens > 0) return Math.floor(windowTokens * ratio)
+  if (windowTokens > 0) return windowTokens
+  // 未设置模型窗口时沿用原字符回退值，再折算成 token（上限仍可读）
   const policy = Number(settings.settings.chatSampling && settings.settings.chatSampling.maxChars)
-  if (Number.isFinite(policy) && policy > 0) return policy
-  return 12000
+  const fallbackChars = Number.isFinite(policy) && policy > 0 ? policy : 12000
+  return Math.max(1, Math.ceil(fallbackChars / activeCharsPerToken.value))
 })
+function toTokens(chars) {
+  const n = Number(chars) || 0
+  return n > 0 ? Math.ceil(n / activeCharsPerToken.value) : 0
+}
+const formatTokens = (n) => Number(n || 0).toLocaleString('zh-CN')
 const contextUsage = computed(() => {
   const limit = chatContextLimit.value
   if (!limit) return null
   // 优先展示主进程记录的真实请求构成（系统提示/工具/知识库/工具调用等）；
-  // 尚未发送过消息时退化为当前消息的字数统计。
+  // 尚未发送过消息时退化为当前消息的统计。
   const recorded = chat.activeId ? chat.contextUsage[chat.activeId] : null
   if (recorded && Array.isArray(recorded.rows) && recorded.rows.length) {
-    const used = Number(recorded.usedChars) || 0
+    const rows = recorded.rows.map((row) => ({
+      id: row.id,
+      label: row.label,
+      tokens: toTokens(row.chars)
+    }))
+    const used = rows.reduce((n, row) => n + row.tokens, 0)
     return {
       value: Math.min(1, used / limit),
-      label: `${used} / ${limit} 字符`,
+      label: `${formatTokens(used)} / ${formatTokens(limit)} tokens`,
       used,
       limit,
-      rows: recorded.rows
+      rows
     }
   }
-  const userChars = chat.messages.reduce(
-    (n, m) => n + (m.role === 'user' && m.content ? m.content.length : 0),
-    0
+  const userTokens = toTokens(
+    chat.messages.reduce((n, m) => n + (m.role === 'user' && m.content ? m.content.length : 0), 0)
   )
-  const assistantChars = chat.messages.reduce(
-    (n, m) => n + (m.role === 'assistant' && m.content ? m.content.length : 0),
-    0
+  const assistantTokens = toTokens(
+    chat.messages.reduce(
+      (n, m) => n + (m.role === 'assistant' && m.content ? m.content.length : 0),
+      0
+    )
   )
-  const used = userChars + assistantChars
+  const used = userTokens + assistantTokens
   return {
     value: Math.min(1, used / limit),
-    label: `${used} / ${limit} 字符`,
+    label: `${formatTokens(used)} / ${formatTokens(limit)} tokens`,
     used,
     limit,
-    // 明细供输入区「上下文窗口」弹层展示，均为真实字符统计
+    // 明细供输入区「上下文窗口」弹层展示
     rows: [
-      { id: 'user', label: '用户消息', chars: userChars },
-      { id: 'assistant', label: '助手回复', chars: assistantChars }
-    ].filter((row) => row.chars > 0)
+      { id: 'user', label: '用户消息', tokens: userTokens },
+      { id: 'assistant', label: '助手回复', tokens: assistantTokens }
+    ].filter((row) => row.tokens > 0)
   }
 })
 

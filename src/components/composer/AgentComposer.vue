@@ -151,8 +151,8 @@ const usageRows = computed(() => {
   return rows.map((row, i) => ({
     id: row.id || i,
     label: row.label,
-    pct: formatPct(row.chars, limit),
-    chars: row.chars || 0
+    pct: formatPct(row.tokens, limit),
+    tokens: row.tokens || 0
   }))
 })
 const usageFoot = computed(() => {
@@ -164,7 +164,7 @@ const usageFoot = computed(() => {
 const usageHead = computed(() => {
   const info = props.contextUsage
   if (info && typeof info.used === 'number' && info.limit) {
-    return `${info.used} / ${info.limit} (${usageDisplayPct.value}%)`
+    return `${info.used.toLocaleString('zh-CN')} / ${info.limit.toLocaleString('zh-CN')} (${usageDisplayPct.value}%)`
   }
   return `${usageDisplayPct.value}%`
 })
@@ -453,14 +453,14 @@ defineExpose({
                 <li v-for="row in usageRows" :key="row.id" class="ac-usage-pop__row">
                   <span class="ac-usage-pop__dot" aria-hidden="true" />
                   <span class="ac-usage-pop__row-label">{{ row.label }}</span>
-                  <span class="ac-usage-pop__row-val" :title="row.chars + ' 字符'">
+                  <span class="ac-usage-pop__row-val" :title="row.tokens + ' tokens'">
                     {{ row.pct }}
                   </span>
                 </li>
               </ul>
               <div v-if="usageFoot" class="ac-usage-pop__foot">
                 <span>剩余上下文</span>
-                <span>{{ usageFoot.remain }} 字符</span>
+                <span>{{ usageFoot.remain.toLocaleString('zh-CN') }} tokens</span>
               </div>
             </div>
           </div>
